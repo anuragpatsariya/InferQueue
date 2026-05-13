@@ -1,62 +1,107 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useRegisterMachine, useDeregisterMachine, useMachineHeartbeat } from "@workspace/api-client-react";
+import {
+  useRegisterMachine,
+  useDeregisterMachine,
+  useMachineHeartbeat,
+  useListMachines,
+  getListMachinesQueryKey,
+} from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
-import { Copy, Terminal, PowerOff } from "lucide-react";
+import { Copy, Terminal, PowerOff, Wifi, WifiOff } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 
 export default function Host() {
   const [name, setName] = useState("");
-  const [url, setUrl] = useState("http://localhost:8080");
+  const [url, setUrl] = useState("http://");
   const [slots, setSlots] = useState(2);
-
-  const [registeredMachine, setRegisteredMachine] = useState<{ id: string, token: string } | null>(null);
+  const [registeredMachine, setRegisteredMachine] = useState<{
+    id: string;
+    token: string;
+  } | null>(null);
 
   const registerMutation = useRegisterMachine();
   const deregisterMutation = useDeregisterMachine();
   const heartbeatMutation = useMachineHeartbeat();
   const { toast } = useToast();
 
+  const { data: machineList, refetch: refetchMachines } = useListMachines({
+    query: {
+      queryKey: getListMachinesQueryKey(),
+      refetchInterval: registeredMachine ? 5000 : false,
+      enabled: !!registeredMachine,
+    },
+  });
+
+  const liveMachine = machineList?.find((m) => m.id === registeredMachine?.id);
+
+  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useEffect(() => {
+    if (!registeredMachine) {
+      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+      return;
+    }
+
+    const send = () => {
+      heartbeatMutation.mutate({
+        machineId: registeredMachine.id,
+        data: {
+          token: registeredMachine.token,
+          cpuPercent: undefined,
+          memPercent: undefined,
+        },
+      });
+    };
+
+    send();
+    heartbeatRef.current = setInterval(send, 10_000);
+    return () => {
+      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registeredMachine?.id, registeredMachine?.token]);
+
   const handleRegister = (e: React.FormEvent) => {
     e.preventDefault();
-    registerMutation.mutate({ data: { name, openWebUIUrl: url, maxSlots: slots } }, {
-      onSuccess: (data) => {
-        setRegisteredMachine({ id: data.machine.id, token: data.token });
-        toast({ title: "Machine registered successfully" });
+    registerMutation.mutate(
+      { data: { name, openWebUIUrl: url, maxSlots: slots } },
+      {
+        onSuccess: (data) => {
+          setRegisteredMachine({ id: data.machine.id, token: data.token });
+          void refetchMachines();
+          toast({ title: "Machine registered successfully" });
+        },
+        onError: () => {
+          toast({ title: "Registration failed. Check the URL and try again.", variant: "destructive" });
+        },
       },
-      onError: () => {
-        toast({ title: "Registration failed", variant: "destructive" });
-      }
-    });
+    );
   };
 
   const handleDeregister = () => {
     if (!registeredMachine) return;
-    deregisterMutation.mutate({ machineId: registeredMachine.id, data: { token: registeredMachine.token } }, {
-      onSuccess: () => {
-        setRegisteredMachine(null);
-        toast({ title: "Machine deregistered" });
-      }
-    });
-  };
-
-  useEffect(() => {
-    if (!registeredMachine) return;
-    const interval = setInterval(() => {
-      heartbeatMutation.mutate({
+    deregisterMutation.mutate(
+      {
         machineId: registeredMachine.id,
-        data: { token: registeredMachine.token, cpuPercent: Math.floor(Math.random() * 100), memPercent: Math.floor(Math.random() * 100) }
-      });
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [registeredMachine, heartbeatMutation]);
+        data: { token: registeredMachine.token },
+      },
+      {
+        onSuccess: () => {
+          setRegisteredMachine(null);
+          toast({ title: "Machine deregistered" });
+        },
+      },
+    );
+  };
 
   return (
     <Layout title="HOST POOL">
-      <div className="flex-1 p-6 max-w-2xl mx-auto w-full">
+      <div className="flex-1 p-6 max-w-2xl mx-auto w-full space-y-4">
         {!registeredMachine ? (
           <Card>
             <CardHeader>
@@ -71,53 +116,147 @@ export default function Host() {
               <form onSubmit={handleRegister} className="space-y-4">
                 <div className="space-y-2">
                   <Label>Machine Name</Label>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. RTX-4090-Node" required />
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. RTX-4090-Node"
+                    required
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label>Open WebUI URL</Label>
-                  <Input value={url} onChange={(e) => setUrl(e.target.value)} required />
+                  <Input
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    placeholder="http://192.168.1.10:3000"
+                    required
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label>Max Concurrent Slots</Label>
-                  <Input type="number" min={1} max={10} value={slots} onChange={(e) => setSlots(Number(e.target.value))} required />
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={slots}
+                    onChange={(e) => setSlots(Number(e.target.value))}
+                    required
+                  />
                 </div>
-                <Button type="submit" className="w-full" disabled={registerMutation.isPending}>
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={registerMutation.isPending}
+                >
                   Register & Connect
                 </Button>
               </form>
             </CardContent>
           </Card>
         ) : (
-          <Card className="border-primary/20 bg-primary/5">
-            <CardHeader>
-              <CardTitle className="text-primary flex items-center gap-2">
-                <div className="h-3 w-3 rounded-full bg-primary animate-pulse" />
-                Machine Active & Routing
-              </CardTitle>
-              <CardDescription>
-                Your machine is now accepting traffic. Keep this page open to maintain the heartbeat.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="bg-background border rounded-md p-4 space-y-2">
-                <Label className="text-xs text-muted-foreground uppercase">Authentication Token</Label>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 bg-muted p-2 rounded text-sm overflow-x-auto">
-                    {registeredMachine.token}
-                  </code>
-                  <Button size="icon" variant="ghost" onClick={() => navigator.clipboard.writeText(registeredMachine.token)}>
-                    <Copy className="h-4 w-4" />
-                  </Button>
+          <>
+            <Card className="border-primary/20 bg-primary/5">
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-primary flex items-center gap-2">
+                    {liveMachine?.online !== false ? (
+                      <>
+                        <div className="h-3 w-3 rounded-full bg-green-500 animate-pulse" />
+                        Machine Active & Routing
+                      </>
+                    ) : (
+                      <>
+                        <div className="h-3 w-3 rounded-full bg-destructive" />
+                        Machine Offline
+                      </>
+                    )}
+                  </CardTitle>
+                  {liveMachine && (
+                    <Badge
+                      variant="outline"
+                      className={
+                        liveMachine.online
+                          ? "text-green-600 border-green-600/30 bg-green-500/10"
+                          : "text-destructive border-destructive/30 bg-destructive/10"
+                      }
+                    >
+                      {liveMachine.online ? (
+                        <Wifi className="h-3 w-3 mr-1" />
+                      ) : (
+                        <WifiOff className="h-3 w-3 mr-1" />
+                      )}
+                      {liveMachine.online ? "Online" : "Offline"}
+                    </Badge>
+                  )}
                 </div>
-                <p className="text-xs text-destructive mt-1">Copy this token now. It will not be shown again.</p>
-              </div>
+                <CardDescription>
+                  Keep this page open to maintain the heartbeat.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {liveMachine && (
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div className="bg-background border rounded-md p-3">
+                      <div className="text-2xl font-bold font-mono">
+                        {liveMachine.activeUsers}
+                        <span className="text-muted-foreground text-base">
+                          /{liveMachine.maxSlots}
+                        </span>
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">Slots Used</div>
+                    </div>
+                    <div className="bg-background border rounded-md p-3">
+                      <div className="text-2xl font-bold font-mono">
+                        {liveMachine.cpuPercent.toFixed(0)}
+                        <span className="text-muted-foreground text-base">%</span>
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">CPU</div>
+                    </div>
+                    <div className="bg-background border rounded-md p-3">
+                      <div className="text-2xl font-bold font-mono">
+                        {liveMachine.memPercent.toFixed(0)}
+                        <span className="text-muted-foreground text-base">%</span>
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">Memory</div>
+                    </div>
+                  </div>
+                )}
 
-              <Button variant="destructive" className="w-full" onClick={handleDeregister} disabled={deregisterMutation.isPending}>
-                <PowerOff className="h-4 w-4 mr-2" />
-                Disconnect Machine
-              </Button>
-            </CardContent>
-          </Card>
+                <div className="bg-background border rounded-md p-4 space-y-2">
+                  <Label className="text-xs text-muted-foreground uppercase">
+                    Authentication Token
+                  </Label>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 bg-muted p-2 rounded text-xs overflow-x-auto">
+                      {registeredMachine.token}
+                    </code>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() =>
+                        void navigator.clipboard.writeText(registeredMachine.token)
+                      }
+                    >
+                      <Copy className="h-4 w-4" />
+                    </Button>
+                  </div>
+                  <p className="text-xs text-destructive mt-1">
+                    Copy this token now. It will not be shown again.
+                  </p>
+                </div>
+
+                <Button
+                  variant="destructive"
+                  className="w-full"
+                  onClick={handleDeregister}
+                  disabled={deregisterMutation.isPending}
+                >
+                  <PowerOff className="h-4 w-4 mr-2" />
+                  Disconnect Machine
+                </Button>
+              </CardContent>
+            </Card>
+          </>
         )}
       </div>
     </Layout>

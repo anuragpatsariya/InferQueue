@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import net from "net";
+import tls from "tls";
 import https from "https";
 import http from "http";
 import { sessions, machines } from "../lib/store.js";
@@ -123,32 +124,39 @@ export function handleWsProxy(
   }
 
   const { targetBase, machineId } = resolved;
+  const isHttps = targetBase.protocol === "https:";
   const targetPort = targetBase.port
     ? parseInt(targetBase.port)
-    : targetBase.protocol === "https:"
+    : isHttps
       ? 443
       : 80;
 
-  const upstream = net.connect(targetPort, targetBase.hostname, () => {
+  const connectFn = isHttps
+    ? (port: number, host: string, cb: () => void) =>
+        tls.connect({ host, port, rejectUnauthorized: false }, cb)
+    : (port: number, host: string, cb: () => void) =>
+        net.connect(port, host, cb);
+
+  const upstream = connectFn(targetPort, targetBase.hostname, () => {
     const rewrittenHeaders = { ...req.headers, host: targetBase.host };
     const headerLines = Object.entries(rewrittenHeaders)
       .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v ?? ""}`)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : (v ?? "")}`)
       .join("\r\n");
 
     const requestLine = `${req.method ?? "GET"} ${rest} HTTP/${req.httpVersion}\r\n`;
     upstream.write(requestLine + headerLines + "\r\n\r\n");
     if (head.length > 0) upstream.write(head);
 
-    socket.pipe(upstream);
-    upstream.pipe(socket);
+    socket.pipe(upstream as unknown as Socket);
+    (upstream as unknown as Socket).pipe(socket);
   });
 
   upstream.on("error", (err) => {
     logger.error({ err, clientId, machineId }, "WS proxy connect error");
     socket.destroy();
   });
-  socket.on("error", () => upstream.destroy());
-  socket.on("close", () => upstream.destroy());
-  upstream.on("close", () => socket.destroy());
+  socket.on("error", () => (upstream as unknown as Socket).destroy());
+  socket.on("close", () => (upstream as unknown as Socket).destroy());
+  (upstream as unknown as Socket).on("close", () => socket.destroy());
 }

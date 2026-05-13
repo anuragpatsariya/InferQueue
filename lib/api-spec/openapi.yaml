@@ -3,7 +3,23 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: LLM Router API — machine pool, queue, sessions, and proxy management
+  description: |
+    LLM Router API — machine pool, queue, sessions, and proxy management.
+
+    ## WebSocket Events
+
+    Clients connect to `GET /api/ws?clientId=<id>` (upgraded to WebSocket).
+
+    **Server → Client events** (JSON):
+
+    | `type`                  | Fields                                          | When                               |
+    |-------------------------|-------------------------------------------------|------------------------------------|
+    | `connected`             | `clientId`                                      | On successful WS connect           |
+    | `queue_position`        | `position`, `total`                             | Position changes in queue          |
+    | `session_assigned`      | `proxyUrl`, `sessionCount`, `machineName`       | Slot granted; proxyUrl is `/api/proxy/:clientId/` |
+    | `session_expired`       | `reason` (`machine_offline` \| `all_released`)  | Session terminated by server       |
+    | `machine_status_changed`| —                                               | Broadcast: a machine changed state |
+    | `queue_updated`         | —                                               | Broadcast: queue mutated           |
 servers:
   - url: /api
     description: Base API path
@@ -53,7 +69,9 @@ paths:
       operationId: registerMachine
       tags: [machines]
       summary: Register a machine
-      description: Host registers their machine to join the pool
+      description: |
+        Host registers their machine to join the pool.
+        If `MACHINE_REG_TOKEN` env var is set on the server, the `X-Registration-Token` header must match.
       requestBody:
         required: true
         content:
@@ -69,6 +87,12 @@ paths:
                 $ref: "#/components/schemas/RegisterMachineResponse"
         "400":
           description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid registration token
           content:
             application/json:
               schema:
@@ -171,7 +195,9 @@ paths:
       operationId: joinQueue
       tags: [queue]
       summary: Join queue
-      description: Client joins the waiting queue
+      description: |
+        Client joins the waiting queue. If already assigned, returns the router-owned proxyUrl.
+        The `proxyUrl` is always a server-side path (`/api/proxy/:clientId/`), never a direct machine URL.
       requestBody:
         required: false
         content:
@@ -233,13 +259,21 @@ paths:
       operationId: releaseSession
       tags: [sessions]
       summary: Release a chat session
-      description: Client signals one chat is done, freeing a slot
+      description: |
+        Client signals one chat is done, freeing a slot on the machine.
+        Set `wantsMore: true` to be re-added to the queue after releasing the last slot.
       parameters:
         - name: clientId
           in: path
           required: true
           schema:
             type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseSessionRequest"
       responses:
         "200":
           description: Session released
@@ -322,6 +356,7 @@ components:
           type: string
         openWebUIUrl:
           type: string
+          description: Must be a valid http or https URL
         maxSlots:
           type: integer
           minimum: 1
@@ -338,6 +373,7 @@ components:
           $ref: "#/components/schemas/Machine"
         token:
           type: string
+          description: Machine auth token — used in all subsequent heartbeat and deregister calls
       required:
         - machine
         - token
@@ -397,14 +433,25 @@ components:
           type: string
         position:
           type: integer
+          description: Queue position (0 if already assigned)
         alreadyAssigned:
           type: boolean
         proxyUrl:
           type: string
+          description: Router-owned proxy path (`/api/proxy/:clientId/`) — present when `alreadyAssigned` is true
       required:
         - clientId
         - position
         - alreadyAssigned
+
+    ReleaseSessionRequest:
+      type: object
+      properties:
+        wantsMore:
+          type: boolean
+          description: |
+            If true and this was the last session, the client is re-added to the back of the queue
+            so they can receive another slot without navigating away.
 
     Session:
       type: object
@@ -422,6 +469,7 @@ components:
           format: date-time
         proxyUrl:
           type: string
+          description: Router-owned proxy path (`/api/proxy/:clientId/`)
       required:
         - clientId
         - machineId
@@ -435,8 +483,10 @@ components:
       properties:
         sessionCount:
           type: integer
+          description: Remaining active chat sessions for this client (0 if fully released)
         requeued:
           type: boolean
+          description: True if the client was re-added to the queue after releasing the last slot
         message:
           type: string
       required:

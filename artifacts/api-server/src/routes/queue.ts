@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
-import { queue, sessions, machines, createClientId } from "../lib/store.js";
-import { runScheduler } from "../lib/scheduler.js";
-import { sendToClient } from "../lib/wsManager.js";
+import { queue, sessions, createClientId } from "../lib/store.js";
+import { runScheduler, buildProxyUrl } from "../lib/scheduler.js";
+import { sendToClient, broadcastAll } from "../lib/wsManager.js";
 
 const router: IRouter = Router();
 
@@ -21,20 +21,18 @@ router.post("/queue/join", (req, res) => {
 
   const existingSession = sessions.get(clientId);
   if (existingSession) {
-    const machine = machines.get(existingSession.machineId);
     res.json({
       clientId,
       position: 0,
       alreadyAssigned: true,
-      proxyUrl: machine?.openWebUIUrl,
+      proxyUrl: buildProxyUrl(clientId),
     });
     return;
   }
 
-  const alreadyQueued = queue.find((e) => e.clientId === clientId);
-  if (alreadyQueued) {
-    const position = queue.findIndex((e) => e.clientId === clientId) + 1;
-    res.json({ clientId, position, alreadyAssigned: false });
+  const queueIdx = queue.findIndex((e) => e.clientId === clientId);
+  if (queueIdx !== -1) {
+    res.json({ clientId, position: queueIdx + 1, alreadyAssigned: false });
     return;
   }
 
@@ -46,6 +44,7 @@ router.post("/queue/join", (req, res) => {
     position,
     total: queue.length,
   });
+  broadcastAll({ type: "queue_updated" });
   runScheduler();
 
   res.json({ clientId, position, alreadyAssigned: false });
@@ -69,6 +68,7 @@ router.delete("/queue/:clientId", (req, res) => {
       total: queue.length,
     });
   });
+  broadcastAll({ type: "queue_updated" });
 
   res.json({ success: true, message: "Removed from queue" });
 });
