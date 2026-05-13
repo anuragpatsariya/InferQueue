@@ -130,7 +130,7 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
     return;
   }
 
-  const { token, cpuPercent, memPercent } = parsed.data;
+  const { token, cpuPercent, memPercent, activeUsers: reportedActiveUsers } = parsed.data;
   if (token !== machine.token) {
     res.status(401).json({ error: "Invalid token" });
     return;
@@ -141,6 +141,9 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
   machine.online = true;
   if (cpuPercent !== undefined) machine.cpuPercent = cpuPercent;
   if (memPercent !== undefined) machine.memPercent = memPercent;
+  if (reportedActiveUsers !== undefined) {
+    machine.activeUsers = Math.max(machine.activeUsers, reportedActiveUsers);
+  }
 
   if (!wasOnline) {
     broadcastAll({ type: "machine_status_changed" });

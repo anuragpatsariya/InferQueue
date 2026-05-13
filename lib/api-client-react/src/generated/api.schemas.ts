@@ -71,6 +71,14 @@ export interface HeartbeatRequest {
    * @maximum 100
    */
   memPercent?: number;
+  /**
+   * Host-reported count of active chat users. When provided, the router uses the
+maximum of this value and its own server-side session count to ensure the
+machine is never under-reported as loaded.
+
+   * @minimum 0
+   */
+  activeUsers?: number;
 }
 
 export interface QueueEntry {

@@ -22,42 +22,40 @@ export function runScheduler(): void {
   for (const entry of [...queue]) {
     if (entry.activeSessions >= MAX_SESSIONS_PER_CLIENT) continue;
 
-    const slotsNeeded = MAX_SESSIONS_PER_CLIENT - entry.activeSessions;
     const machine = getLeastLoadedMachine(1);
     if (!machine) break;
 
-    const available = getMachineFreeSlots(machine);
-    const grant = Math.min(slotsNeeded, available, MAX_SESSIONS_PER_CLIENT);
-    if (grant <= 0) break;
+    if (getMachineFreeSlots(machine) < 1) break;
 
     const existing = sessions.get(entry.clientId);
     if (existing) {
-      existing.sessionCount += grant;
-      machine.activeUsers += grant;
+      existing.sessionCount += 1;
+      machine.activeUsers += 1;
     } else {
       sessions.set(entry.clientId, {
         clientId: entry.clientId,
         machineId: machine.id,
-        sessionCount: grant,
+        sessionCount: 1,
         assignedAt: new Date(),
       });
-      machine.activeUsers += grant;
+      machine.activeUsers += 1;
     }
 
     const idx = queue.findIndex((e) => e.clientId === entry.clientId);
     if (idx !== -1) queue.splice(idx, 1);
 
     const proxyUrl = buildProxyUrl(entry.clientId);
+    const sessionCount = sessions.get(entry.clientId)?.sessionCount ?? 1;
     sendToClient(entry.clientId, {
       type: "session_assigned",
       proxyUrl,
-      sessionCount: grant,
+      sessionCount,
       machineName: machine.name,
     });
 
     mutated = true;
     logger.info(
-      { clientId: entry.clientId, machineId: machine.id, grant },
+      { clientId: entry.clientId, machineId: machine.id, sessionCount },
       "Session assigned",
     );
   }

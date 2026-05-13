@@ -399,6 +399,13 @@ components:
           type: number
           minimum: 0
           maximum: 100
+        activeUsers:
+          type: integer
+          minimum: 0
+          description: |
+            Host-reported count of active chat users. When provided, the router uses the
+            maximum of this value and its own server-side session count to ensure the
+            machine is never under-reported as loaded.
       required:
         - token
 

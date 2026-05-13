@@ -94,6 +94,8 @@ export const machineHeartbeatBodyCpuPercentMax = 100;
 export const machineHeartbeatBodyMemPercentMin = 0;
 export const machineHeartbeatBodyMemPercentMax = 100;
 
+export const machineHeartbeatBodyActiveUsersMin = 0;
+
 export const MachineHeartbeatBody = zod.object({
   token: zod.string(),
   cpuPercent: zod
@@ -106,6 +108,13 @@ export const MachineHeartbeatBody = zod.object({
     .min(machineHeartbeatBodyMemPercentMin)
     .max(machineHeartbeatBodyMemPercentMax)
     .optional(),
+  activeUsers: zod
+    .number()
+    .min(machineHeartbeatBodyActiveUsersMin)
+    .optional()
+    .describe(
+      "Host-reported count of active chat users. When provided, the router uses the\nmaximum of this value and its own server-side session count to ensure the\nmachine is never under-reported as loaded.\n",
+    ),
 });
 
 export const MachineHeartbeatResponse = zod.object({
