@@ -1,20 +1,77 @@
+import { useEffect, useRef } from "react";
+import type { SVGProps } from "react";
 import { Layout } from "@/components/Layout";
 import { useGetStats, getGetStatsQueryKey, useListMachines, getListMachinesQueryKey, useGetQueue, getGetQueueQueryKey, useListSessions, getListSessionsQueryKey } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Activity, HardDrive, Users, CheckCircle2, XCircle } from "lucide-react";
+import { Activity, HardDrive, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 
+function ServerIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      {...props}
+      xmlns="http://www.w3.org/2000/svg"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+      <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+      <line x1="6" x2="6.01" y1="6" y2="6" />
+      <line x1="6" x2="6.01" y1="18" y2="18" />
+    </svg>
+  );
+}
+
 export default function Admin() {
-  const { data: stats } = useGetStats({ query: { queryKey: getGetStatsQueryKey(), refetchInterval: 5000 } });
-  const { data: machines } = useListMachines({ query: { queryKey: getListMachinesQueryKey(), refetchInterval: 10000 } });
-  const { data: queue } = useGetQueue({ query: { queryKey: getGetQueueQueryKey(), refetchInterval: 5000 } });
-  const { data: sessions } = useListSessions({ query: { queryKey: getListSessionsQueryKey(), refetchInterval: 5000 } });
+  const queryClient = useQueryClient();
+
+  const { data: stats } = useGetStats({ query: { queryKey: getGetStatsQueryKey(), refetchInterval: 10000 } });
+  const { data: machineList } = useListMachines({ query: { queryKey: getListMachinesQueryKey(), refetchInterval: 15000 } });
+  const { data: queueData } = useGetQueue({ query: { queryKey: getGetQueueQueryKey(), refetchInterval: 10000 } });
+  const { data: sessions } = useListSessions({ query: { queryKey: getListSessionsQueryKey(), refetchInterval: 10000 } });
+
+  const wsRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    const adminClientId = `__admin__${Math.random().toString(36).slice(2)}`;
+    const wsUrl = new URL(`/api/ws?clientId=${adminClientId}`, window.location.origin);
+    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+
+    const ws = new WebSocket(wsUrl.toString());
+    wsRef.current = ws;
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data as string) as { type: string };
+        if (
+          data.type === "machine_status_changed" ||
+          data.type === "queue_updated"
+        ) {
+          void queryClient.invalidateQueries({ queryKey: getGetStatsQueryKey() });
+          void queryClient.invalidateQueries({ queryKey: getListMachinesQueryKey() });
+          void queryClient.invalidateQueries({ queryKey: getGetQueueQueryKey() });
+          void queryClient.invalidateQueries({ queryKey: getListSessionsQueryKey() });
+        }
+      } catch {
+      }
+    };
+
+    return () => {
+      ws.close();
+    };
+  }, [queryClient]);
 
   return (
     <Layout title="CONTROL TOWER">
       <div className="p-6 space-y-6 max-w-[1600px] mx-auto w-full">
-        {/* Stats Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -22,7 +79,7 @@ export default function Admin() {
               <Users className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold font-mono">{stats?.queueDepth || 0}</div>
+              <div className="text-3xl font-bold font-mono">{stats?.queueDepth ?? 0}</div>
             </CardContent>
           </Card>
           <Card>
@@ -31,7 +88,7 @@ export default function Admin() {
               <Activity className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold font-mono">{stats?.activeSessions || 0}</div>
+              <div className="text-3xl font-bold font-mono">{stats?.activeSessions ?? 0}</div>
             </CardContent>
           </Card>
           <Card>
@@ -41,7 +98,8 @@ export default function Admin() {
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-bold font-mono">
-                {stats?.usedSlots || 0} <span className="text-muted-foreground text-xl">/ {stats?.totalSlots || 0}</span>
+                {stats?.usedSlots ?? 0}{" "}
+                <span className="text-muted-foreground text-xl">/ {stats?.totalSlots ?? 0}</span>
               </div>
             </CardContent>
           </Card>
@@ -51,13 +109,12 @@ export default function Admin() {
               <ServerIcon className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-bold font-mono text-primary">{stats?.machinesOnline || 0}</div>
+              <div className="text-3xl font-bold font-mono text-primary">{stats?.machinesOnline ?? 0}</div>
             </CardContent>
           </Card>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Machines Table */}
           <Card className="col-span-1 lg:col-span-2">
             <CardHeader>
               <CardTitle>Host Pool</CardTitle>
@@ -74,7 +131,7 @@ export default function Admin() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {machines?.map(m => (
+                  {machineList?.map((m) => (
                     <TableRow key={m.id}>
                       <TableCell>
                         {m.online ? (
@@ -94,7 +151,7 @@ export default function Admin() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {(!machines || machines.length === 0) && (
+                  {(!machineList || machineList.length === 0) && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
                         No host machines registered
@@ -106,7 +163,6 @@ export default function Admin() {
             </CardContent>
           </Card>
 
-          {/* Queue Table */}
           <Card>
             <CardHeader>
               <CardTitle>Waiting Queue</CardTitle>
@@ -121,19 +177,29 @@ export default function Admin() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {queue?.map(q => (
+                  {queueData?.map((q) => (
                     <TableRow key={q.clientId}>
                       <TableCell className="font-mono font-bold text-primary">{q.position}</TableCell>
-                      <TableCell className="font-mono text-xs truncate max-w-[100px]">{q.clientId.substring(0,8)}...</TableCell>
-                      <TableCell className="text-muted-foreground text-xs">{new Date(q.joinedAt).toLocaleTimeString()}</TableCell>
+                      <TableCell className="font-mono text-xs truncate max-w-[100px]">
+                        {q.clientId.substring(0, 8)}...
+                      </TableCell>
+                      <TableCell className="text-muted-foreground text-xs">
+                        {new Date(q.joinedAt).toLocaleTimeString()}
+                      </TableCell>
                     </TableRow>
                   ))}
+                  {(!queueData || queueData.length === 0) && (
+                    <TableRow>
+                      <TableCell colSpan={3} className="text-center text-muted-foreground py-6">
+                        Queue is empty
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
           </Card>
 
-          {/* Sessions Table */}
           <Card>
             <CardHeader>
               <CardTitle>Active Sessions</CardTitle>
@@ -148,13 +214,24 @@ export default function Admin() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {sessions?.map(s => (
+                  {sessions?.map((s) => (
                     <TableRow key={s.clientId}>
-                      <TableCell className="font-mono text-xs truncate max-w-[100px]">{s.clientId.substring(0,8)}...</TableCell>
+                      <TableCell className="font-mono text-xs truncate max-w-[100px]">
+                        {s.clientId.substring(0, 8)}...
+                      </TableCell>
                       <TableCell className="font-medium text-sm">{s.machineName}</TableCell>
-                      <TableCell className="text-muted-foreground text-xs">{new Date(s.assignedAt).toLocaleTimeString()}</TableCell>
+                      <TableCell className="text-muted-foreground text-xs">
+                        {new Date(s.assignedAt).toLocaleTimeString()}
+                      </TableCell>
                     </TableRow>
                   ))}
+                  {(!sessions || sessions.length === 0) && (
+                    <TableRow>
+                      <TableCell colSpan={3} className="text-center text-muted-foreground py-6">
+                        No active sessions
+                      </TableCell>
+                    </TableRow>
+                  )}
                 </TableBody>
               </Table>
             </CardContent>
@@ -163,26 +240,4 @@ export default function Admin() {
       </div>
     </Layout>
   );
-}
-
-function ServerIcon(props: any) {
-  return (
-    <svg
-      {...props}
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
-      <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
-      <line x1="6" x2="6.01" y1="6" y2="6" />
-      <line x1="6" x2="6.01" y1="18" y2="18" />
-    </svg>
-  )
 }

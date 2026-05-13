@@ -4,7 +4,6 @@ import {
   machines,
   getMachineFreeSlots,
   getLeastLoadedMachine,
-  type QueueEntryRecord,
 } from "./store.js";
 import { sendToClient, broadcastAll } from "./wsManager.js";
 import { logger } from "./logger.js";
@@ -14,7 +13,7 @@ const HEARTBEAT_TIMEOUT_MS = 30_000;
 const HEARTBEAT_CHECK_INTERVAL_MS = 10_000;
 
 export function buildProxyUrl(clientId: string): string {
-  return `/api/proxy/${clientId}/`;
+  return `/api/proxy/${encodeURIComponent(clientId)}/`;
 }
 
 export function runScheduler(): void {
@@ -48,7 +47,7 @@ export function runScheduler(): void {
     const idx = queue.findIndex((e) => e.clientId === entry.clientId);
     if (idx !== -1) queue.splice(idx, 1);
 
-    const proxyUrl = machine.openWebUIUrl;
+    const proxyUrl = buildProxyUrl(entry.clientId);
     sendToClient(entry.clientId, {
       type: "session_assigned",
       proxyUrl,
@@ -71,6 +70,7 @@ export function runScheduler(): void {
         total: queue.length,
       });
     });
+    broadcastAll({ type: "queue_updated" });
   }
 }
 
@@ -113,6 +113,7 @@ export function startHeartbeatTimer(): void {
 
     if (changed) {
       broadcastAll({ type: "machine_status_changed" });
+      broadcastAll({ type: "queue_updated" });
       runScheduler();
     }
   }, HEARTBEAT_CHECK_INTERVAL_MS);

@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { sessions, machines, queue } from "../lib/store.js";
-import { runScheduler } from "../lib/scheduler.js";
-import { sendToClient } from "../lib/wsManager.js";
+import { runScheduler, buildProxyUrl } from "../lib/scheduler.js";
+import { sendToClient, broadcastAll } from "../lib/wsManager.js";
 
 const router: IRouter = Router();
 
@@ -14,7 +14,7 @@ router.get("/sessions", (_req, res) => {
       machineName: machine?.name ?? "Unknown",
       sessionCount: s.sessionCount,
       assignedAt: s.assignedAt.toISOString(),
-      proxyUrl: machine?.openWebUIUrl ?? "",
+      proxyUrl: buildProxyUrl(s.clientId),
     };
   });
   res.json(result);
@@ -22,6 +22,9 @@ router.get("/sessions", (_req, res) => {
 
 router.post("/sessions/:clientId/release", (req, res) => {
   const { clientId } = req.params;
+  const body = req.body as { wantsMore?: boolean };
+  const wantsMore = body?.wantsMore === true;
+
   const session = sessions.get(clientId);
 
   if (!session) {
@@ -40,8 +43,21 @@ router.post("/sessions/:clientId/release", (req, res) => {
 
   if (session.sessionCount <= 0) {
     sessions.delete(clientId);
-    message = "All sessions released. Rejoin the queue when ready.";
-    sendToClient(clientId, { type: "session_expired", reason: "all_released" });
+
+    if (wantsMore) {
+      queue.push({ clientId, joinedAt: new Date(), activeSessions: 0 });
+      requeued = true;
+      message = "Session released. You have been re-added to the queue.";
+      sendToClient(clientId, {
+        type: "queue_position",
+        position: queue.length,
+        total: queue.length,
+      });
+      broadcastAll({ type: "queue_updated" });
+    } else {
+      message = "All sessions released.";
+      sendToClient(clientId, { type: "session_expired", reason: "all_released" });
+    }
     runScheduler();
   } else {
     message = `Session released. ${session.sessionCount} chat(s) still active.`;

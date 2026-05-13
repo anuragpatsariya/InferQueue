@@ -2,6 +2,13 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 const clientSockets = new Map<string, Set<WebSocket>>();
 
+type DisconnectCallback = (clientId: string) => void;
+let _onDisconnect: DisconnectCallback | null = null;
+
+export function setOnClientDisconnect(cb: DisconnectCallback): void {
+  _onDisconnect = cb;
+}
+
 export function registerWs(clientId: string, ws: WebSocket): void {
   if (!clientSockets.has(clientId)) {
     clientSockets.set(clientId, new Set());
@@ -12,7 +19,10 @@ export function registerWs(clientId: string, ws: WebSocket): void {
     const set = clientSockets.get(clientId);
     if (set) {
       set.delete(ws);
-      if (set.size === 0) clientSockets.delete(clientId);
+      if (set.size === 0) {
+        clientSockets.delete(clientId);
+        _onDisconnect?.(clientId);
+      }
     }
   });
 }
@@ -50,8 +60,11 @@ export function createWss(): WebSocketServer {
       if (clientId) {
         registerWs(clientId, ws);
         ws.send(JSON.stringify({ type: "connected", clientId }));
+      } else {
+        ws.close(1008, "clientId required");
       }
     } catch {
+      ws.close(1011, "internal error");
     }
   });
   return _wss;

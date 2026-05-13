@@ -1,58 +1,78 @@
 import type { IncomingMessage, ServerResponse } from "http";
+import net from "net";
 import https from "https";
 import http from "http";
 import { sessions, machines } from "../lib/store.js";
 import { logger } from "../lib/logger.js";
+import type { Socket } from "net";
 
-function extractClientId(url: string): { clientId: string; rest: string } | null {
-  const match = url.match(/^\/api\/proxy\/([^/]+)(\/.*)?$/);
+function extractProxyParts(
+  url: string,
+): { clientId: string; rest: string } | null {
+  const match = url.match(/^\/api\/proxy\/([^/?#]+)(\/[^?#]*)?(\?.*)?$/);
   if (!match) return null;
-  return { clientId: match[1], rest: match[2] ?? "/" };
+  const rest = (match[2] ?? "/") + (match[3] ?? "");
+  return { clientId: decodeURIComponent(match[1]), rest };
 }
 
-export function handleHttpProxy(req: IncomingMessage, res: ServerResponse): void {
-  const clientId = extractClientId(req.url ?? "")?.clientId ?? null;
-  const rest = extractClientId(req.url ?? "")?.rest ?? "/";
+interface Resolved {
+  targetBase: URL;
+  machineId: string;
+}
 
-  if (!clientId) {
-    res.writeHead(400);
-    res.end("Bad request");
-    return;
-  }
-
+function resolveSession(clientId: string): Resolved | null {
   const session = sessions.get(clientId);
-  if (!session) {
-    res.writeHead(403);
-    res.end(JSON.stringify({ error: "No active session" }));
-    return;
-  }
-
+  if (!session) return null;
   const machine = machines.get(session.machineId);
-  if (!machine || !machine.online) {
-    res.writeHead(503);
-    res.end(JSON.stringify({ error: "Machine unavailable" }));
-    return;
-  }
-
+  if (!machine || !machine.online) return null;
   let target: URL;
   try {
     target = new URL(machine.openWebUIUrl);
   } catch {
-    res.writeHead(502);
-    res.end(JSON.stringify({ error: "Invalid machine URL" }));
+    return null;
+  }
+  return { targetBase: target, machineId: machine.id };
+}
+
+export function handleHttpProxy(
+  req: IncomingMessage,
+  res: ServerResponse,
+): void {
+  const parts = extractProxyParts(req.url ?? "");
+
+  if (!parts) {
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "Bad proxy URL" }));
     return;
   }
 
-  const isHttps = target.protocol === "https:";
+  const { clientId, rest } = parts;
+  const resolved = resolveSession(clientId);
+
+  if (!resolved) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({ error: "No active session or machine unavailable" }),
+    );
+    return;
+  }
+
+  const { targetBase, machineId } = resolved;
+  const isHttps = targetBase.protocol === "https:";
   const agent = isHttps ? https : http;
-  const port = target.port ? parseInt(target.port) : isHttps ? 443 : 80;
+  const port = targetBase.port
+    ? parseInt(targetBase.port)
+    : isHttps
+      ? 443
+      : 80;
 
   const headers = { ...req.headers };
-  headers["host"] = target.host;
+  headers["host"] = targetBase.host;
   delete headers["origin"];
+  delete headers["x-forwarded-for"];
 
   const options = {
-    hostname: target.hostname,
+    hostname: targetBase.hostname,
     port,
     path: rest,
     method: req.method ?? "GET",
@@ -66,9 +86,9 @@ export function handleHttpProxy(req: IncomingMessage, res: ServerResponse): void
   });
 
   proxyReq.on("error", (err) => {
-    logger.error({ err, clientId, machineId: session.machineId }, "Proxy error");
+    logger.error({ err, clientId, machineId }, "HTTP proxy error");
     if (!res.headersSent) {
-      res.writeHead(502);
+      res.writeHead(502, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Proxy error: " + err.message }));
     }
   });
@@ -78,4 +98,57 @@ export function handleHttpProxy(req: IncomingMessage, res: ServerResponse): void
   } else {
     proxyReq.end();
   }
+}
+
+export function handleWsProxy(
+  req: IncomingMessage,
+  socket: Socket,
+  head: Buffer,
+): void {
+  const parts = extractProxyParts(req.url ?? "");
+
+  if (!parts) {
+    socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+
+  const { clientId, rest } = parts;
+  const resolved = resolveSession(clientId);
+
+  if (!resolved) {
+    socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+
+  const { targetBase, machineId } = resolved;
+  const targetPort = targetBase.port
+    ? parseInt(targetBase.port)
+    : targetBase.protocol === "https:"
+      ? 443
+      : 80;
+
+  const upstream = net.connect(targetPort, targetBase.hostname, () => {
+    const rewrittenHeaders = { ...req.headers, host: targetBase.host };
+    const headerLines = Object.entries(rewrittenHeaders)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v ?? ""}`)
+      .join("\r\n");
+
+    const requestLine = `${req.method ?? "GET"} ${rest} HTTP/${req.httpVersion}\r\n`;
+    upstream.write(requestLine + headerLines + "\r\n\r\n");
+    if (head.length > 0) upstream.write(head);
+
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+
+  upstream.on("error", (err) => {
+    logger.error({ err, clientId, machineId }, "WS proxy connect error");
+    socket.destroy();
+  });
+  socket.on("error", () => upstream.destroy());
+  socket.on("close", () => upstream.destroy());
+  upstream.on("close", () => socket.destroy());
 }

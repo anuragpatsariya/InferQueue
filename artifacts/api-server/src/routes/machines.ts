@@ -1,4 +1,4 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import {
   machines,
@@ -9,6 +9,28 @@ import { runScheduler } from "../lib/scheduler.js";
 import { broadcastAll } from "../lib/wsManager.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
 
+const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
+
+function validateMachineUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  return url.protocol === "http:" || url.protocol === "https:";
+}
+
+function checkRegistrationToken(req: Request, res: Response): boolean {
+  if (!REG_TOKEN) return true;
+  const provided = req.headers["x-registration-token"];
+  if (provided !== REG_TOKEN) {
+    res.status(401).json({ error: "Invalid or missing registration token" });
+    return false;
+  }
+  return true;
+}
+
 const router: IRouter = Router();
 
 router.get("/machines", (_req, res) => {
@@ -17,6 +39,8 @@ router.get("/machines", (_req, res) => {
 });
 
 router.post("/machines", (req, res) => {
+  if (!checkRegistrationToken(req, res)) return;
+
   const parsed = RegisterMachineBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body" });
@@ -24,6 +48,14 @@ router.post("/machines", (req, res) => {
   }
 
   const { name, openWebUIUrl, maxSlots } = parsed.data;
+
+  if (!validateMachineUrl(openWebUIUrl)) {
+    res
+      .status(400)
+      .json({ error: "openWebUIUrl must be a valid http or https URL" });
+    return;
+  }
+
   const id = createMachineId();
   const token = uuidv4();
   const now = new Date();
