@@ -56,9 +56,16 @@ export function getLeastLoadedMachine(requiredSlots = 1): MachineRecord | null {
   const online = getOnlineMachines();
   const available = online.filter((m) => getMachineFreeSlots(m) >= requiredSlots);
   if (available.length === 0) return null;
-  return available.reduce((best, m) =>
-    getMachineFreeSlots(m) > getMachineFreeSlots(best) ? m : best,
-  );
+
+  return available.reduce((best, m) => {
+    const ratioM = m.activeUsers / m.maxSlots;
+    const ratioBest = best.activeUsers / best.maxSlots;
+    if (ratioM < ratioBest) return m;
+    if (ratioM > ratioBest) return best;
+    if (m.activeUsers < best.activeUsers) return m;
+    if (m.activeUsers > best.activeUsers) return best;
+    return m.maxSlots > best.maxSlots ? m : best;
+  });
 }
 
 export function machineSummary(m: MachineRecord) {

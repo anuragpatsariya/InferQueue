@@ -2,11 +2,13 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import {
   machines,
+  sessions,
+  queue,
   createMachineId,
   machineSummary,
 } from "../lib/store.js";
 import { runScheduler } from "../lib/scheduler.js";
-import { broadcastAll } from "../lib/wsManager.js";
+import { broadcastAll, sendToClient } from "../lib/wsManager.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
 
 const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
@@ -98,8 +100,18 @@ router.delete("/machines/:machineId", (req, res) => {
     return;
   }
 
+  for (const [clientId, session] of sessions) {
+    if (session.machineId === machineId) {
+      sessions.delete(clientId);
+      sendToClient(clientId, { type: "session_expired", reason: "machine_offline" });
+      queue.push({ clientId, joinedAt: new Date(), activeSessions: 0 });
+    }
+  }
+
   machines.delete(machineId);
   broadcastAll({ type: "machine_status_changed" });
+  broadcastAll({ type: "queue_updated" });
+  runScheduler();
   res.json({ success: true, message: "Machine deregistered" });
 });
 

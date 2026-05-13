@@ -131,9 +131,10 @@ export function handleWsProxy(
       ? 443
       : 80;
 
+  const tlsInsecure = process.env["PROXY_TLS_INSECURE"] === "true";
   const connectFn = isHttps
     ? (port: number, host: string, cb: () => void) =>
-        tls.connect({ host, port, rejectUnauthorized: false }, cb)
+        tls.connect({ host, port, rejectUnauthorized: !tlsInsecure }, cb)
     : (port: number, host: string, cb: () => void) =>
         net.connect(port, host, cb);
 
