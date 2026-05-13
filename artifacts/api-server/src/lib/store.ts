@@ -1,0 +1,77 @@
+import { v4 as uuidv4 } from "uuid";
+
+export interface MachineRecord {
+  id: string;
+  name: string;
+  openWebUIUrl: string;
+  maxSlots: number;
+  activeUsers: number;
+  cpuPercent: number;
+  memPercent: number;
+  online: boolean;
+  lastSeen: Date;
+  registeredAt: Date;
+  token: string;
+}
+
+export interface QueueEntryRecord {
+  clientId: string;
+  joinedAt: Date;
+  activeSessions: number;
+}
+
+export interface SessionRecord {
+  clientId: string;
+  machineId: string;
+  sessionCount: number;
+  assignedAt: Date;
+}
+
+export const machines = new Map<string, MachineRecord>();
+export const queue: QueueEntryRecord[] = [];
+export const sessions = new Map<string, SessionRecord>();
+
+export function createMachineId(): string {
+  return uuidv4();
+}
+
+export function createClientId(): string {
+  return uuidv4();
+}
+
+export function getQueuePosition(clientId: string): number {
+  const idx = queue.findIndex((e) => e.clientId === clientId);
+  return idx === -1 ? -1 : idx + 1;
+}
+
+export function getOnlineMachines(): MachineRecord[] {
+  return [...machines.values()].filter((m) => m.online);
+}
+
+export function getMachineFreeSlots(machine: MachineRecord): number {
+  return Math.max(0, machine.maxSlots - machine.activeUsers);
+}
+
+export function getLeastLoadedMachine(requiredSlots = 1): MachineRecord | null {
+  const online = getOnlineMachines();
+  const available = online.filter((m) => getMachineFreeSlots(m) >= requiredSlots);
+  if (available.length === 0) return null;
+  return available.reduce((best, m) =>
+    getMachineFreeSlots(m) > getMachineFreeSlots(best) ? m : best,
+  );
+}
+
+export function machineSummary(m: MachineRecord) {
+  return {
+    id: m.id,
+    name: m.name,
+    openWebUIUrl: m.openWebUIUrl,
+    maxSlots: m.maxSlots,
+    activeUsers: m.activeUsers,
+    cpuPercent: m.cpuPercent,
+    memPercent: m.memPercent,
+    online: m.online,
+    lastSeen: m.lastSeen.toISOString(),
+    registeredAt: m.registeredAt.toISOString(),
+  };
+}

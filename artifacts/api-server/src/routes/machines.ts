@@ -1,0 +1,109 @@
+import { Router, type IRouter } from "express";
+import { v4 as uuidv4 } from "uuid";
+import {
+  machines,
+  createMachineId,
+  machineSummary,
+} from "../lib/store.js";
+import { runScheduler } from "../lib/scheduler.js";
+import { broadcastAll } from "../lib/wsManager.js";
+import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
+
+const router: IRouter = Router();
+
+router.get("/machines", (_req, res) => {
+  const list = [...machines.values()].map(machineSummary);
+  res.json(list);
+});
+
+router.post("/machines", (req, res) => {
+  const parsed = RegisterMachineBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid request body" });
+    return;
+  }
+
+  const { name, openWebUIUrl, maxSlots } = parsed.data;
+  const id = createMachineId();
+  const token = uuidv4();
+  const now = new Date();
+
+  const machine = {
+    id,
+    name,
+    openWebUIUrl,
+    maxSlots,
+    activeUsers: 0,
+    cpuPercent: 0,
+    memPercent: 0,
+    online: true,
+    lastSeen: now,
+    registeredAt: now,
+    token,
+  };
+
+  machines.set(id, machine);
+  broadcastAll({ type: "machine_status_changed" });
+
+  res.status(201).json({
+    machine: machineSummary(machine),
+    token,
+  });
+});
+
+router.delete("/machines/:machineId", (req, res) => {
+  const { machineId } = req.params;
+  const machine = machines.get(machineId);
+
+  if (!machine) {
+    res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+
+  const body = req.body as { token?: string };
+  if (body.token !== machine.token) {
+    res.status(401).json({ error: "Invalid token" });
+    return;
+  }
+
+  machines.delete(machineId);
+  broadcastAll({ type: "machine_status_changed" });
+  res.json({ success: true, message: "Machine deregistered" });
+});
+
+router.post("/machines/:machineId/heartbeat", (req, res) => {
+  const { machineId } = req.params;
+  const machine = machines.get(machineId);
+
+  if (!machine) {
+    res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+
+  const parsed = MachineHeartbeatBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid heartbeat body" });
+    return;
+  }
+
+  const { token, cpuPercent, memPercent } = parsed.data;
+  if (token !== machine.token) {
+    res.status(401).json({ error: "Invalid token" });
+    return;
+  }
+
+  const wasOnline = machine.online;
+  machine.lastSeen = new Date();
+  machine.online = true;
+  if (cpuPercent !== undefined) machine.cpuPercent = cpuPercent;
+  if (memPercent !== undefined) machine.memPercent = memPercent;
+
+  if (!wasOnline) {
+    broadcastAll({ type: "machine_status_changed" });
+    runScheduler();
+  }
+
+  res.json({ success: true });
+});
+
+export default router;

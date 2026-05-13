@@ -3,13 +3,22 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: LLM Router API — machine pool, queue, sessions, and proxy management
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: machines
+    description: Machine pool management
+  - name: queue
+    description: Client queue operations
+  - name: sessions
+    description: Active session management
+  - name: stats
+    description: System statistics
+
 paths:
   /healthz:
     get:
@@ -24,6 +33,241 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /machines:
+    get:
+      operationId: listMachines
+      tags: [machines]
+      summary: List all machines
+      description: Returns all registered machines with their current status
+      responses:
+        "200":
+          description: List of machines
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Machine"
+    post:
+      operationId: registerMachine
+      tags: [machines]
+      summary: Register a machine
+      description: Host registers their machine to join the pool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterMachineRequest"
+      responses:
+        "201":
+          description: Machine registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterMachineResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /machines/{machineId}:
+    delete:
+      operationId: deregisterMachine
+      tags: [machines]
+      summary: Deregister a machine
+      description: Host removes their machine from the pool
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MachineTokenRequest"
+      responses:
+        "200":
+          description: Machine deregistered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "401":
+          description: Invalid token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Machine not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /machines/{machineId}/heartbeat:
+    post:
+      operationId: machineHeartbeat
+      tags: [machines]
+      summary: Machine heartbeat
+      description: Host sends heartbeat with current load stats
+      parameters:
+        - name: machineId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HeartbeatRequest"
+      responses:
+        "200":
+          description: Heartbeat accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "401":
+          description: Invalid token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Machine not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /queue:
+    get:
+      operationId: getQueue
+      tags: [queue]
+      summary: Get queue
+      description: Admin view of current waiting queue
+      responses:
+        "200":
+          description: Current queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/QueueEntry"
+
+  /queue/join:
+    post:
+      operationId: joinQueue
+      tags: [queue]
+      summary: Join queue
+      description: Client joins the waiting queue
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinQueueRequest"
+      responses:
+        "200":
+          description: Joined queue or already in queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinQueueResponse"
+
+  /queue/{clientId}:
+    delete:
+      operationId: leaveQueue
+      tags: [queue]
+      summary: Leave queue
+      description: Client leaves the waiting queue
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Removed from queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessResponse"
+        "404":
+          description: Not in queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /sessions:
+    get:
+      operationId: listSessions
+      tags: [sessions]
+      summary: List active sessions
+      description: Admin view of all active sessions
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Session"
+
+  /sessions/{clientId}/release:
+    post:
+      operationId: releaseSession
+      tags: [sessions]
+      summary: Release a chat session
+      description: Client signals one chat is done, freeing a slot
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Session released
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReleaseSessionResponse"
+        "404":
+          description: No active session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /stats:
+    get:
+      operationId: getStats
+      tags: [stats]
+      summary: System stats
+      description: Summary counts for the admin dashboard
+      responses:
+        "200":
+          description: Stats
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +278,209 @@ components:
       required:
         - status
 
+    Machine:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        openWebUIUrl:
+          type: string
+        maxSlots:
+          type: integer
+        activeUsers:
+          type: integer
+        cpuPercent:
+          type: number
+        memPercent:
+          type: number
+        online:
+          type: boolean
+        lastSeen:
+          type: string
+          format: date-time
+        registeredAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - name
+        - openWebUIUrl
+        - maxSlots
+        - activeUsers
+        - cpuPercent
+        - memPercent
+        - online
+        - lastSeen
+        - registeredAt
+
+    RegisterMachineRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        openWebUIUrl:
+          type: string
+        maxSlots:
+          type: integer
+          minimum: 1
+          maximum: 100
+      required:
+        - name
+        - openWebUIUrl
+        - maxSlots
+
+    RegisterMachineResponse:
+      type: object
+      properties:
+        machine:
+          $ref: "#/components/schemas/Machine"
+        token:
+          type: string
+      required:
+        - machine
+        - token
+
+    MachineTokenRequest:
+      type: object
+      properties:
+        token:
+          type: string
+      required:
+        - token
+
+    HeartbeatRequest:
+      type: object
+      properties:
+        token:
+          type: string
+        cpuPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        memPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+      required:
+        - token
+
+    QueueEntry:
+      type: object
+      properties:
+        clientId:
+          type: string
+        position:
+          type: integer
+        joinedAt:
+          type: string
+          format: date-time
+        activeSessions:
+          type: integer
+      required:
+        - clientId
+        - position
+        - joinedAt
+        - activeSessions
+
+    JoinQueueRequest:
+      type: object
+      properties:
+        clientId:
+          type: string
+
+    JoinQueueResponse:
+      type: object
+      properties:
+        clientId:
+          type: string
+        position:
+          type: integer
+        alreadyAssigned:
+          type: boolean
+        proxyUrl:
+          type: string
+      required:
+        - clientId
+        - position
+        - alreadyAssigned
+
+    Session:
+      type: object
+      properties:
+        clientId:
+          type: string
+        machineId:
+          type: string
+        machineName:
+          type: string
+        sessionCount:
+          type: integer
+        assignedAt:
+          type: string
+          format: date-time
+        proxyUrl:
+          type: string
+      required:
+        - clientId
+        - machineId
+        - machineName
+        - sessionCount
+        - assignedAt
+        - proxyUrl
+
+    ReleaseSessionResponse:
+      type: object
+      properties:
+        sessionCount:
+          type: integer
+        requeued:
+          type: boolean
+        message:
+          type: string
+      required:
+        - sessionCount
+        - requeued
+        - message
+
+    Stats:
+      type: object
+      properties:
+        queueDepth:
+          type: integer
+        activeSessions:
+          type: integer
+        machinesOnline:
+          type: integer
+        machinesOffline:
+          type: integer
+        totalSlots:
+          type: integer
+        usedSlots:
+          type: integer
+      required:
+        - queueDepth
+        - activeSessions
+        - machinesOnline
+        - machinesOffline
+        - totalSlots
+        - usedSlots
+
+    SuccessResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required:
+        - success
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error

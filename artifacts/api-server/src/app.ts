@@ -1,8 +1,10 @@
-import express, { type Express } from "express";
+import express, { type Express, type Request, type Response, type NextFunction } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
-import router from "./routes";
-import { logger } from "./lib/logger";
+import router from "./routes/index.js";
+import { handleHttpProxy } from "./routes/proxy.js";
+import { logger } from "./lib/logger.js";
+import type { IncomingMessage, ServerResponse } from "http";
 
 const app: Express = express();
 
@@ -25,7 +27,18 @@ app.use(
     },
   }),
 );
-app.use(cors());
+
+app.use(cors({ origin: "*" }));
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const url = req.url ?? "";
+  if (url.startsWith("/api/proxy/")) {
+    handleHttpProxy(req as unknown as IncomingMessage, res as unknown as ServerResponse);
+  } else {
+    next();
+  }
+});
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
