@@ -1,12 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SVGProps } from "react";
 import { Layout } from "@/components/Layout";
 import { useGetStats, getGetStatsQueryKey, useListMachines, getListMachinesQueryKey, useGetQueue, getGetQueueQueryKey, useListSessions, getListSessionsQueryKey } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Activity, HardDrive, Users } from "lucide-react";
+import { Activity, HardDrive, LogOut, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { AdminLogin } from "@/components/AdminLogin";
+import { getAdminToken, logoutAdmin, verifyAdmin } from "@/lib/adminAuth";
 
 function ServerIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -31,6 +34,43 @@ function ServerIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 export default function Admin() {
+  const [authState, setAuthState] = useState<"checking" | "in" | "out">(
+    () => (getAdminToken() ? "checking" : "out"),
+  );
+
+  useEffect(() => {
+    if (authState !== "checking") return;
+    let cancelled = false;
+    void verifyAdmin().then((ok) => {
+      if (cancelled) return;
+      setAuthState(ok ? "in" : "out");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authState]);
+
+  if (authState === "checking") {
+    return (
+      <Layout title="CONTROL TOWER">
+        <div className="flex-1 flex items-center justify-center text-muted-foreground text-sm">
+          Verifying access…
+        </div>
+      </Layout>
+    );
+  }
+
+  if (authState === "out") {
+    return <AdminLogin onSuccess={() => setAuthState("in")} />;
+  }
+
+  return <AdminDashboard onLogout={() => {
+    logoutAdmin();
+    setAuthState("out");
+  }} />;
+}
+
+function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const queryClient = useQueryClient();
 
   const { data: stats } = useGetStats({ query: { queryKey: getGetStatsQueryKey(), refetchInterval: 10000 } });
@@ -72,6 +112,17 @@ export default function Admin() {
   return (
     <Layout title="CONTROL TOWER">
       <div className="p-6 space-y-6 max-w-[1600px] mx-auto w-full">
+        <div className="flex justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onLogout}
+            data-testid="admin-logout"
+          >
+            <LogOut className="h-3.5 w-3.5 mr-1" />
+            Sign out
+          </Button>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between pb-2">

@@ -1,9 +1,10 @@
 import { Router, type IRouter } from "express";
 import { machines, queue, sessions } from "../lib/store.js";
+import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const router: IRouter = Router();
 
-router.get("/stats", (_req, res) => {
+router.get("/stats", requireAdminAuth, (_req, res) => {
   const machineList = [...machines.values()];
   const machinesOnline = machineList.filter((m) => m.online).length;
   const machinesOffline = machineList.length - machinesOnline;

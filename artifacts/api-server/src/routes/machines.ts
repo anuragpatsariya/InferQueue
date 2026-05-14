@@ -10,6 +10,7 @@ import {
 import { runScheduler } from "../lib/scheduler.js";
 import { broadcastAll, sendToClient } from "../lib/wsManager.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
+import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
 
@@ -35,9 +36,35 @@ function checkRegistrationToken(req: Request, res: Response): boolean {
 
 const router: IRouter = Router();
 
-router.get("/machines", (_req, res) => {
+router.get("/machines", requireAdminAuth, (_req, res) => {
   const list = [...machines.values()].map(machineSummary);
   res.json(list);
+});
+
+router.get("/machines/:machineId/status", (req, res) => {
+  const { machineId } = req.params;
+  const machine = machines.get(machineId);
+
+  if (!machine) {
+    res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+
+  const headerToken = req.headers["x-machine-token"];
+  const queryToken = req.query["token"];
+  const token =
+    typeof headerToken === "string"
+      ? headerToken
+      : typeof queryToken === "string"
+        ? queryToken
+        : undefined;
+
+  if (!token || token !== machine.token) {
+    res.status(401).json({ error: "Invalid token" });
+    return;
+  }
+
+  res.json(machineSummary(machine));
 });
 
 router.post("/machines", (req, res) => {

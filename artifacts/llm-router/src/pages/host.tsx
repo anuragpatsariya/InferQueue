@@ -8,8 +8,7 @@ import {
   useRegisterMachine,
   useDeregisterMachine,
   useMachineHeartbeat,
-  useListMachines,
-  getListMachinesQueryKey,
+  type Machine,
 } from "@workspace/api-client-react";
 import { useToast } from "@/hooks/use-toast";
 import { Copy, Terminal, PowerOff, Wifi, WifiOff } from "lucide-react";
@@ -29,15 +28,38 @@ export default function Host() {
   const heartbeatMutation = useMachineHeartbeat();
   const { toast } = useToast();
 
-  const { data: machineList, refetch: refetchMachines } = useListMachines({
-    query: {
-      queryKey: getListMachinesQueryKey(),
-      refetchInterval: registeredMachine ? 5000 : false,
-      enabled: !!registeredMachine,
-    },
-  });
+  const [liveMachine, setLiveMachine] = useState<Machine | null>(null);
 
-  const liveMachine = machineList?.find((m) => m.id === registeredMachine?.id);
+  useEffect(() => {
+    if (!registeredMachine) {
+      setLiveMachine(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchStatus = async () => {
+      try {
+        const res = await fetch(
+          `/api/machines/${encodeURIComponent(registeredMachine.id)}/status`,
+          {
+            headers: { "X-Machine-Token": registeredMachine.token },
+          },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as Machine;
+        if (!cancelled) setLiveMachine(data);
+      } catch {
+        // ignore transient errors
+      }
+    };
+
+    void fetchStatus();
+    const id = setInterval(fetchStatus, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [registeredMachine]);
 
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -73,7 +95,6 @@ export default function Host() {
       {
         onSuccess: (data) => {
           setRegisteredMachine({ id: data.machine.id, token: data.token });
-          void refetchMachines();
           toast({ title: "Machine registered successfully" });
         },
         onError: () => {

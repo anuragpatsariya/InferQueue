@@ -2,10 +2,11 @@ import { Router, type IRouter } from "express";
 import { queue, sessions, createClientId } from "../lib/store.js";
 import { runScheduler, buildProxyUrl } from "../lib/scheduler.js";
 import { sendToClient, broadcastAll } from "../lib/wsManager.js";
+import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const router: IRouter = Router();
 
-router.get("/queue", (_req, res) => {
+router.get("/queue", requireAdminAuth, (_req, res) => {
   const result = queue.map((entry, idx) => ({
     clientId: entry.clientId,
     position: idx + 1,

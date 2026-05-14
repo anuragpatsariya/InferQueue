@@ -2,10 +2,11 @@ import { Router, type IRouter } from "express";
 import { sessions, machines, queue } from "../lib/store.js";
 import { runScheduler, buildProxyUrl } from "../lib/scheduler.js";
 import { sendToClient, broadcastAll } from "../lib/wsManager.js";
+import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const router: IRouter = Router();
 
-router.get("/sessions", (_req, res) => {
+router.get("/sessions", requireAdminAuth, (_req, res) => {
   const result = [...sessions.values()].map((s) => {
     const machine = machines.get(s.machineId);
     return {
