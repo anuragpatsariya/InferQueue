@@ -34,3 +34,6 @@ externalPort = 3001
 [[ports]]
 localPort = 22914
 externalPort = 3000
+
+[nix]
+packages = ["tree"]
