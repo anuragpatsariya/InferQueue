@@ -12,55 +12,170 @@ A central router that lets a group of users share a pool of host machines runnin
 
 ---
 
-## For service operators — installing the router
+## For service operators — running the router
 
-The router is the central server that everyone connects to.
+The router is two processes:
 
-### Option A: Deploy on Replit (recommended)
+- **API server** (`@workspace/api-server`) — Node.js + Express + WebSocket. Handles registration, the queue, sessions, admin auth, and proxies traffic to host machines.
+- **Frontend** (`@workspace/llm-router`) — Static React app (Vite build). Served as plain HTML/JS/CSS files.
 
-1. Open this project in Replit.
-2. In the **Secrets** pane, set:
-   - `ADMIN_PASSWORD` — your password for the Control Tower. Required.
-   - `MACHINE_REG_TOKEN` — a long random string. Strongly recommended; without it, anyone who finds the URL can add a machine to your pool. Hosts will need to send this as the `X-Registration-Token` header when they register.
-3. Click **Publish** and pick a deployment plan. Replit handles building, hosting, TLS, and the health check.
-4. Your service is now live at `https://your-app.replit.app`.
+Put both behind a single reverse proxy (Caddy, nginx, Traefik — whichever you like). Nothing in the stack is tied to any particular host.
 
-### Option B: Run it yourself
+### Requirements
 
-Requirements: Node.js 20+, pnpm 9+.
+- Node.js **20+**
+- pnpm **9+** (`npm i -g pnpm`)
+- A public hostname with TLS (Let's Encrypt via Caddy/nginx works fine)
+- No database required — everything is in memory
+
+### Install & build
 
 ```bash
-git clone <this-repo>
-cd <this-repo>
+git clone <this-repo> llm-router
+cd llm-router
 pnpm install
 
-export ADMIN_PASSWORD="choose-a-strong-password"
-export MACHINE_REG_TOKEN="long-random-string"        # optional but recommended
-export PORT=3000                                     # router HTTP port
-
-pnpm --filter @workspace/api-server build
-pnpm --filter @workspace/api-server start
+# Build both pieces
+pnpm --filter @workspace/api-spec run codegen
+pnpm --filter @workspace/api-server run build
+PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run build
 ```
 
-In a second shell, build and serve the frontend:
+That produces:
+- `artifacts/api-server/dist/index.mjs` — the Node bundle
+- `artifacts/llm-router/dist/public/` — the static frontend
+
+`PORT` and `BASE_PATH` are only consulted at build time for the frontend (Vite uses `BASE_PATH` to write correct asset URLs). Use `BASE_PATH=/` if you serve at the root of a hostname; use e.g. `BASE_PATH=/router/` if you serve under a subpath.
+
+### Environment variables
+
+| Variable | Where | Required | Description |
+|---|---|---|---|
+| `PORT` | api-server | yes | Port the API listens on (e.g. `8080`). |
+| `ADMIN_PASSWORD` | api-server | yes | Password for the Control Tower at `/admin`. |
+| `MACHINE_REG_TOKEN` | api-server | recommended | Long random string. If set, hosts must send it as `X-Registration-Token` to register. Without it, anyone who finds your URL can add a machine to your pool. |
+| `PROXY_TLS_INSECURE` | api-server | no | Set to `true` only if you proxy to an HTTPS host with a self-signed cert. Default is to verify certificates. |
+| `LOG_LEVEL` | api-server | no | `debug` / `info` / `warn` / `error`. Default `info`. |
+| `NODE_ENV` | api-server | no | Set to `production` to disable pretty log formatting. |
+
+### Run the API server
 
 ```bash
-pnpm --filter @workspace/llm-router build
-# then serve the dist/ folder behind your reverse proxy of choice
+cd artifacts/api-server
+export PORT=8080
+export ADMIN_PASSWORD="choose-a-strong-password"
+export MACHINE_REG_TOKEN="long-random-string"
+export NODE_ENV=production
+node --enable-source-maps dist/index.mjs
 ```
 
-Put the API and the frontend behind the same hostname (or set up a reverse proxy so `/api/*` and `/api/ws` go to the API server and everything else goes to the static build). TLS termination is your responsibility in this mode.
+### Serve the frontend
+
+The frontend is just static files. Serve `artifacts/llm-router/dist/public/` with whatever you already use (nginx, Caddy, Apache, even `npx serve`).
+
+### Reverse proxy
+
+Both pieces must live behind the **same hostname** so the frontend's same-origin calls to `/api/*` and `/api/ws` reach the API server, and so the proxy URLs (`/api/proxy/:clientId/*`) work for end users.
+
+Nginx example (`/etc/nginx/sites-available/llm-router`):
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name router.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/router.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/router.example.com/privkey.pem;
+
+    # API + WebSocket (must come before the static catch-all)
+    location /api/ {
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        # WebSocket upgrades
+        proxy_set_header   Upgrade           $http_upgrade;
+        proxy_set_header   Connection        "upgrade";
+        # Disable buffering so streaming chat responses flow through
+        proxy_buffering    off;
+        proxy_read_timeout 3600s;
+    }
+
+    # Frontend (static build)
+    root /var/www/llm-router;
+    index index.html;
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+```
+
+Caddyfile equivalent:
+
+```
+router.example.com {
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        root * /var/www/llm-router
+        try_files {path} /index.html
+        file_server
+    }
+}
+```
+
+### Run as a service (systemd)
+
+`/etc/systemd/system/llm-router.service`:
+
+```ini
+[Unit]
+Description=LLM Router API server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/llm-router/artifacts/api-server
+EnvironmentFile=/etc/llm-router.env
+ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
+Restart=on-failure
+RestartSec=5
+User=llm-router
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/llm-router.env`:
+
+```
+PORT=8080
+ADMIN_PASSWORD=choose-a-strong-password
+MACHINE_REG_TOKEN=long-random-string
+NODE_ENV=production
+```
+
+Enable and start:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now llm-router
+```
 
 ### Verifying the install
 
-- Visit `/admin` and log in with `ADMIN_PASSWORD`. You should see an empty Host Pool and an empty Queue.
-- Visit `/` in another tab and confirm the queue page loads.
+- `curl https://router.example.com/api/health` should return 200 (or any non-5xx).
+- Visit `https://router.example.com/admin` and sign in with `ADMIN_PASSWORD`. You should see an empty Host Pool and an empty Queue.
+- Visit `https://router.example.com/` in another tab and confirm the queue page loads.
 
 ---
 
 ## For host owners — adding a machine to the pool
 
-You'll need a machine with a GPU (or CPU if you're patient) and the public URL of the router service from the operator (e.g. `https://your-app.replit.app`).
+You'll need a machine with a GPU (or CPU if you're patient) and the public URL of the router service from the operator (e.g. `https://router.example.com`).
 
 ### 1. Run Open WebUI on your machine
 
@@ -106,7 +221,7 @@ To take your machine offline, just close the tab (or click **Deregister** on the
 
 ## For end users — using the service
 
-You only need a URL from the operator (e.g. `https://your-app.replit.app`).
+You only need a URL from the operator (e.g. `https://router.example.com`).
 
 1. Open the URL in your browser.
 2. Click **Join Queue**. You'll see your position update live.
@@ -121,8 +236,8 @@ Your client ID is stored in your browser; closing the tab while you have an acti
 
 ```
                            ┌─────────────────────┐
-   Users ─── /            │                     │      Hosts ─── /host
-   Admin ─── /admin  ───► │   LLM Router        │ ◄───  (browser tab
+   Users ─── /             │                     │      Hosts ─── /host
+   Admin ─── /admin  ───►  │   LLM Router        │ ◄───  (browser tab
                            │   (this app)        │        sending heartbeats)
                            │                     │
                            │  • FIFO queue       │
@@ -141,8 +256,8 @@ Your client ID is stored in your browser; closing the tab while you have an acti
 
 ## Tech stack
 
-- **Backend** — Node.js + Express + `ws`, bundled with esbuild.
-- **Frontend** — React + Vite + Tailwind + shadcn/ui.
+- **Backend** — Node.js + Express + `ws`, bundled with esbuild. No database.
+- **Frontend** — React + Vite + Tailwind + shadcn/ui. Static build.
 - **API contract** — OpenAPI 3 (`lib/api-spec/openapi.yaml`), with React Query hooks and Zod validators generated by Orval.
 - **Monorepo** — pnpm workspaces.
 
@@ -158,3 +273,20 @@ lib/
   api-client-react/  Generated React Query hooks
   api-zod/           Generated Zod schemas
 ```
+
+## Local development
+
+If you want to run the stack on your own machine for development:
+
+```bash
+pnpm install
+pnpm --filter @workspace/api-spec run codegen
+
+# Terminal 1 — API server (rebuilds on every start)
+PORT=8080 ADMIN_PASSWORD=dev pnpm --filter @workspace/api-server run dev
+
+# Terminal 2 — frontend with hot reload
+PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
+```
+
+Then open `http://localhost:5173/`. The frontend talks to the API via same-origin `/api/*`, so for local dev you'll want a tiny proxy or the same nginx/Caddy setup pointed at `127.0.0.1:5173` and `127.0.0.1:8080`.
