@@ -1,3 +1,4 @@
+import { isIP } from "net";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { randomUUID } from "crypto";
 import {
@@ -16,14 +17,10 @@ import { requireAdminAuth } from "../middlewares/adminAuth.js";
 const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
 
 function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase();
-  return (
-    normalized === "localhost" ||
-    normalized.endsWith(".localhost") ||
-    normalized === "[::1]" ||
-    normalized === "::1" ||
-    normalized.startsWith("127.")
-  );
+  const ip = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (ip === "::1") return true;
+  if (isIP(ip) !== 4) return false;
+  return ip.startsWith("127.");
 }
 
 function validateMachineUrl(raw: string): boolean {
