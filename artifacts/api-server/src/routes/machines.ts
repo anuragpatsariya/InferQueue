@@ -14,6 +14,17 @@ import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
 
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase();
+  return (
+    normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized === "[::1]" ||
+    normalized === "::1" ||
+    normalized.startsWith("127.")
+  );
+}
+
 function validateMachineUrl(raw: string): boolean {
   let url: URL;
   try {
@@ -21,7 +32,12 @@ function validateMachineUrl(raw: string): boolean {
   } catch {
     return false;
   }
-  return url.protocol === "http:" || url.protocol === "https:";
+  if (url.protocol === "https:") return true;
+  if (url.protocol !== "http:") return false;
+  return (
+    process.env["ALLOW_INSECURE_MACHINE_HTTP"] === "true" ||
+    isLoopbackHostname(url.hostname)
+  );
 }
 
 function checkRegistrationToken(req: Request, res: Response): boolean {
@@ -102,7 +118,7 @@ router.post("/machines", (req, res) => {
   if (!validateMachineUrl(openWebUIUrl)) {
     res
       .status(400)
-      .json({ error: "openWebUIUrl must be a valid http or https URL" });
+      .json({ error: "openWebUIUrl must be HTTPS, or loopback HTTP unless ALLOW_INSECURE_MACHINE_HTTP=true" });
     return;
   }
 

@@ -75,6 +75,7 @@ Outputs:
 | `MACHINE_REG_TOKEN` | recommended | Shared registration secret required when hosts register. |
 | `ROUTER_STATE_FILE` | no | JSON state path. Default: `.llm-router-state.json` in the server working directory. |
 | `PROXY_TLS_INSECURE` | no | Set `true` only for upstream HTTPS endpoints with self-signed certificates. |
+| `ALLOW_INSECURE_MACHINE_HTTP` | no | Set `true` only on trusted private networks to register non-loopback HTTP machine URLs. HTTPS is required otherwise. |
 | `LOG_LEVEL` | no | `debug`, `info`, `warn`, or `error`. |
 | `NODE_ENV` | no | Use `production` for structured production logs. |
 
@@ -237,6 +238,7 @@ To retire a machine, stop the agent and remove the machine in `/admin`; it other
 - closing the browser tab stops heartbeats
 - browsers cannot report host CPU/memory
 - it cannot enforce the host-agent machine-token boundary
+- non-loopback HTTP machine URLs require `ALLOW_INSECURE_MACHINE_HTTP=true` because machine tokens otherwise cross the network in plaintext
 
 ## End-user behavior
 
