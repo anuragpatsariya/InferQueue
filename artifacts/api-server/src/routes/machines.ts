@@ -143,6 +143,7 @@ router.post("/machines", (req, res) => {
   machines.set(id, machine);
   savePersistedState();
   broadcastAll({ type: "machine_status_changed" });
+  runScheduler();
 
   res.status(201).json({
     machine: machineSummary(machine),
