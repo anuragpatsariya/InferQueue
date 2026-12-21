@@ -17,6 +17,8 @@ const {
   LISTEN_HOST = "0.0.0.0",
   LISTEN_PORT = "3100",
   STATE_FILE = path.resolve(process.cwd(), ".llm-host-agent-state.json"),
+  TLS_CERT_FILE,
+  TLS_KEY_FILE,
 } = process.env;
 
 for (const [name, value] of Object.entries({ ROUTER_URL, PUBLIC_URL })) {
@@ -30,6 +32,29 @@ const routerUrl = ROUTER_URL.replace(/\/+$/, "");
 const publicUrl = new URL(PUBLIC_URL).toString();
 const openWebUIUrl = new URL(OPEN_WEBUI_URL);
 const maxSlots = Math.max(1, Number.parseInt(MAX_SLOTS, 10) || 1);
+
+function loadTlsOptions() {
+  if (!TLS_CERT_FILE && !TLS_KEY_FILE) return null;
+  if (!TLS_CERT_FILE || !TLS_KEY_FILE) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be configured together");
+  }
+  if (new URL(PUBLIC_URL).protocol !== "https:") {
+    throw new Error("PUBLIC_URL must use https when the host agent terminates TLS");
+  }
+  return {
+    cert: fs.readFileSync(TLS_CERT_FILE),
+    key: fs.readFileSync(TLS_KEY_FILE),
+    minVersion: "TLSv1.2",
+  };
+}
+
+const agentTlsOptions = loadTlsOptions();
+
+function createAgentServer(handler) {
+  return agentTlsOptions
+    ? https.createServer(agentTlsOptions, handler)
+    : http.createServer(handler);
+}
 
 function log(message, extra = {}) {
   console.log(JSON.stringify({ time: new Date().toISOString(), message, ...extra }));
@@ -203,7 +228,7 @@ function startProxy(state) {
   const target = targetOptions();
   const transport = target.isHttps ? https : http;
 
-  const server = http.createServer((req, res) => {
+  const requestHandler = (req, res) => {
     if (!authorized(req, state)) {
       writeJson(res, 403, { error: "router machine token required" });
       return;
@@ -248,7 +273,9 @@ function startProxy(state) {
     });
 
     req.pipe(proxyReq, { end: true });
-  });
+  };
+
+  const server = createAgentServer(requestHandler);
 
   server.on("upgrade", (req, socket, head) => {
     if (!authorized(req, state)) {
@@ -296,6 +323,7 @@ function startProxy(state) {
       listen: `${LISTEN_HOST}:${LISTEN_PORT}`,
       openWebUI: openWebUIUrl.toString(),
       publicUrl,
+      tls: Boolean(agentTlsOptions),
     });
   });
 }

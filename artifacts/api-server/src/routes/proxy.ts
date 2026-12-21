@@ -1,3 +1,4 @@
+import fs from "fs";
 import type { IncomingMessage, ServerResponse } from "http";
 import net from "net";
 import tls from "tls";
@@ -20,6 +21,9 @@ const ASK_PATHS = new Set([
   "/ollama/api/chat",
   "/ollama/api/generate",
 ]);
+
+const proxyTlsCaFile = process.env["PROXY_TLS_CA_FILE"];
+const proxyTlsCa = proxyTlsCaFile ? fs.readFileSync(proxyTlsCaFile) : undefined;
 
 function normalizePath(url: string): string {
   const path = url.split("?", 1)[0] ?? "/";
@@ -115,7 +119,12 @@ function isAskRequest(method: string | undefined, rest: string): boolean {
 
 function publicOrigin(req: IncomingMessage): string {
   const protoHeader = req.headers["x-forwarded-proto"];
-  const proto = typeof protoHeader === "string" ? protoHeader.split(",", 1)[0].trim() : "http";
+  const socketEncrypted = "encrypted" in req.socket && req.socket.encrypted;
+  const proto = typeof protoHeader === "string"
+    ? protoHeader.split(",", 1)[0].trim()
+    : socketEncrypted
+      ? "https"
+      : "http";
   return `${proto}://${req.headers.host ?? "localhost"}`;
 }
 
@@ -279,6 +288,7 @@ export function handleHttpProxy(
     method: req.method ?? "GET",
     headers: prepareHttpHeaders(req, targetBase, machine, session.sessionUserId),
     ...(isHttps && tlsInsecure ? { rejectUnauthorized: false } : {}),
+    ...(isHttps && proxyTlsCa ? { ca: proxyTlsCa } : {}),
   };
 
   let askSettled = false;
@@ -382,6 +392,7 @@ export function handleWsProxy(
             port,
             ...(net.isIP(host) ? {} : { servername: host }),
             rejectUnauthorized: !tlsInsecure,
+            ...(proxyTlsCa ? { ca: proxyTlsCa } : {}),
           },
           cb,
         )

@@ -1,6 +1,7 @@
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { timingSafeEqual } from "crypto";
 import {
+  createAdminToken,
   expectedAdminToken,
   extractBearerToken,
   isAdminConfigured,
@@ -15,11 +16,46 @@ import { removeMachine } from "./machines.js";
 
 const router: IRouter = Router();
 
+const ADMIN_LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const ADMIN_LOGIN_MAX_ATTEMPTS = 10;
+const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function adminLoginKey(req: Request): string {
+  return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
+
+function getAdminLoginAttempt(key: string, now: number) {
+  const current = adminLoginAttempts.get(key);
+  if (!current || current.resetAt <= now) return { count: 0, resetAt: now + ADMIN_LOGIN_WINDOW_MS };
+  return current;
+}
+
+function adminLoginRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const key = adminLoginKey(req);
+  const attempt = getAdminLoginAttempt(key, Date.now());
+  if (attempt.count >= ADMIN_LOGIN_MAX_ATTEMPTS) {
+    res.status(429).json({ error: "Too many login attempts; try again later" });
+    return;
+  }
+  next();
+}
+
+function recordAdminLoginFailure(req: Request): void {
+  const now = Date.now();
+  const key = adminLoginKey(req);
+  const attempt = getAdminLoginAttempt(key, now);
+  adminLoginAttempts.set(key, { count: attempt.count + 1, resetAt: attempt.resetAt });
+}
+
+function clearAdminLoginFailures(req: Request): void {
+  adminLoginAttempts.delete(adminLoginKey(req));
+}
+
 router.get("/admin/status", (_req, res) => {
   res.json({ configured: isAdminConfigured() });
 });
 
-router.post("/admin/login", (req, res) => {
+router.post("/admin/login", adminLoginRateLimit, (req, res) => {
   if (!isAdminConfigured()) {
     res.status(503).json({
       error:
@@ -36,11 +72,13 @@ router.post("/admin/login", (req, res) => {
   const a = Buffer.from(candidate);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    recordAdminLoginFailure(req);
     res.status(401).json({ error: "Invalid password" });
     return;
   }
 
-  res.json({ token: expected });
+  clearAdminLoginFailures(req);
+  res.json({ token: createAdminToken() });
 });
 
 router.get("/admin/verify", requireAdminAuth, (_req, res) => {

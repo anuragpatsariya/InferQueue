@@ -1,3 +1,6 @@
+import fs from "fs";
+import http from "http";
+import https from "https";
 import app from "./app.js";
 import { logger } from "./lib/logger.js";
 import { createWss, setOnClientDisconnect, sendToClient } from "./lib/wsManager.js";
@@ -21,6 +24,60 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
+function validateProductionConfig(): void {
+  if (process.env["NODE_ENV"] !== "production") return;
+
+  const missing = [
+    "ADMIN_PASSWORD",
+    "MACHINE_REG_TOKEN",
+    "SESSION_PROXY_URL_TEMPLATE",
+    "ROUTER_PUBLIC_ORIGIN",
+  ].filter((name) => !process.env[name]);
+  if (missing.length > 0) {
+    throw new Error(`Production configuration missing required values: ${missing.join(", ")}`);
+  }
+
+  const sessionTemplate = process.env["SESSION_PROXY_URL_TEMPLATE"] ?? "";
+  const publicOrigin = process.env["ROUTER_PUBLIC_ORIGIN"] ?? "";
+  const placeholder = sessionTemplate.includes("{sessionId}")
+    ? "{sessionId}"
+    : sessionTemplate.includes("{clientId}")
+      ? "{clientId}"
+      : null;
+  if (!sessionTemplate.startsWith("https://")) {
+    throw new Error("SESSION_PROXY_URL_TEMPLATE must use https in production");
+  }
+  if (!placeholder) {
+    throw new Error("SESSION_PROXY_URL_TEMPLATE must contain {sessionId} or {clientId} in production");
+  }
+  try {
+    const probe = new URL(sessionTemplate.replaceAll(placeholder, "session-id"));
+    if (!probe.hostname.startsWith("session-id.")) {
+      throw new Error("placeholder must be the first hostname label");
+    }
+  } catch (error) {
+    throw new Error(
+      `SESSION_PROXY_URL_TEMPLATE must place ${placeholder} in the first hostname label in production`,
+      { cause: error },
+    );
+  }
+  if (!publicOrigin.startsWith("https://")) {
+    throw new Error("ROUTER_PUBLIC_ORIGIN must use https in production");
+  }
+  try {
+    new URL(publicOrigin);
+  } catch (error) {
+    throw new Error("ROUTER_PUBLIC_ORIGIN must be a valid URL in production", { cause: error });
+  }
+  if (process.env["ALLOW_INSECURE_MACHINE_HTTP"] === "true") {
+    throw new Error("ALLOW_INSECURE_MACHINE_HTTP must not be enabled in production");
+  }
+  if (process.env["PROXY_TLS_INSECURE"] === "true") {
+    throw new Error("PROXY_TLS_INSECURE must not be enabled in production; configure PROXY_TLS_CA_FILE instead");
+  }
+}
+
+validateProductionConfig();
 loadPersistedState();
 
 if (!process.env["SESSION_PROXY_URL_TEMPLATE"]) {
@@ -78,12 +135,27 @@ setOnClientDisconnect((clientId) => {
   }
 });
 
-const server = app.listen(port, (err?: Error) => {
-  if (err) {
-    logger.error({ err }, "Error listening on port");
-    process.exit(1);
+function createServer(): http.Server | https.Server {
+  const certFile = process.env["TLS_CERT_FILE"];
+  const keyFile = process.env["TLS_KEY_FILE"];
+  if (!certFile && !keyFile) return http.createServer(app);
+  if (!certFile || !keyFile) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be configured together");
   }
-  logger.info({ port }, "Server listening");
+  return https.createServer(
+    {
+      cert: fs.readFileSync(certFile),
+      key: fs.readFileSync(keyFile),
+      minVersion: "TLSv1.2",
+    },
+    app,
+  );
+}
+
+const server = createServer();
+
+server.listen(port, () => {
+  logger.info({ port, tls: server instanceof https.Server }, "Server listening");
   startHeartbeatTimer();
 });
 

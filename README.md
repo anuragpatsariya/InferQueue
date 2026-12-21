@@ -72,12 +72,17 @@ Outputs:
 | `ADMIN_PASSWORD` | yes | Password for `/admin`. |
 | `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{sessionId}`, such as `https://{sessionId}.sessions.example.com`. |
 | `ROUTER_PUBLIC_ORIGIN` | production | Main UI origin, such as `https://router.example.com`; used in proxied CSP frame rules. |
-| `MACHINE_REG_TOKEN` | recommended | Shared registration secret required when hosts register. |
+| `MACHINE_REG_TOKEN` | production | Shared registration secret required when hosts register. |
 | `ROUTER_STATE_FILE` | no | JSON state path. Default: `.llm-router-state.json` in the server working directory. |
-| `PROXY_TLS_INSECURE` | no | Set `true` only for upstream HTTPS endpoints with self-signed certificates. |
-| `ALLOW_INSECURE_MACHINE_HTTP` | no | Set `true` only on trusted private networks to register non-loopback HTTP machine URLs. HTTPS is required otherwise. |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | direct TLS | PEM certificate/key when the API terminates TLS itself. Omit both when a reverse proxy terminates TLS. |
+| `PROXY_TLS_CA_FILE` | private CA | PEM CA bundle used to trust HTTPS host agents signed by an internal/private CA. |
+| `TRUST_PROXY` | behind proxy | Express trust-proxy value, normally `1` when the documented reverse proxy is the only entrypoint. Needed for accurate client-IP admin rate limiting. |
+| `PROXY_TLS_INSECURE` | no | Development-only escape hatch for upstream HTTPS endpoints with self-signed certificates. Prefer `PROXY_TLS_CA_FILE`; forbidden when `NODE_ENV=production`. |
+| `ALLOW_INSECURE_MACHINE_HTTP` | no | Development/trusted-network escape hatch for non-loopback HTTP machine URLs. HTTPS is required otherwise; forbidden when `NODE_ENV=production`. |
 | `LOG_LEVEL` | no | `debug`, `info`, `warn`, or `error`. |
 | `NODE_ENV` | no | Use `production` for structured production logs. |
+
+When `NODE_ENV=production`, the API refuses to start unless admin auth, machine registration auth, HTTPS session/public origins, and the wildcard session template are configured; insecure HTTP machine registration and disabled upstream certificate verification are rejected.
 
 Example:
 
@@ -89,9 +94,19 @@ export MACHINE_REG_TOKEN='long-random-string'
 export SESSION_PROXY_URL_TEMPLATE='https://{sessionId}.sessions.example.com'
 export ROUTER_PUBLIC_ORIGIN='https://router.example.com'
 export ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
+export TRUST_PROXY=1
 export NODE_ENV=production
 node --enable-source-maps dist/index.mjs
 ```
+
+The example above assumes the reverse proxy terminates TLS. If the API should terminate TLS directly instead, also set:
+
+```bash
+export TLS_CERT_FILE=/path/to/fullchain.pem
+export TLS_KEY_FILE=/path/to/privkey.pem
+```
+
+`TLS_CERT_FILE` and `TLS_KEY_FILE` must be set together. The server enforces TLS 1.2 or newer. When host agents use certificates from an internal CA, set `PROXY_TLS_CA_FILE` to that CA bundle rather than disabling certificate verification.
 
 ### Reverse proxy
 
@@ -108,6 +123,10 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 443 ssl http2;
     server_name router.example.com;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
 
     ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
@@ -135,6 +154,9 @@ server {
 server {
     listen 443 ssl http2;
     server_name *.sessions.example.com;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header Referrer-Policy no-referrer always;
 
     ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
@@ -218,6 +240,17 @@ export LISTEN_PORT=3100
 node host-agent.mjs
 ```
 
+For direct TLS on the host agent, use an HTTPS `PUBLIC_URL` and provide a certificate/key pair:
+
+```bash
+export PUBLIC_URL='https://host-agent.example.net'
+export TLS_CERT_FILE=/path/to/host-agent-fullchain.pem
+export TLS_KEY_FILE=/path/to/host-agent-privkey.pem
+node host-agent.mjs
+```
+
+If the router or host-agent certificates use an internal CA, install that CA in the system trust store or start Node with `NODE_EXTRA_CA_CERTS=/path/to/internal-ca.pem`. Configure `PROXY_TLS_CA_FILE` on the router so it trusts host-agent certificates without disabling verification.
+
 `PUBLIC_URL` must be the public tunnel URL that forwards to the agent's port (`3100`), not the Open WebUI port. The agent stores its machine ID and token in `.llm-host-agent-state.json` in its working directory unless `STATE_FILE` is set.
 
 The agent:
@@ -264,7 +297,7 @@ The unused Postgres/Drizzle scaffold was removed rather than replaced with a dat
 
 ## Admin console
 
-`/admin` requires `ADMIN_PASSWORD`. Operators can:
+`/admin` requires `ADMIN_PASSWORD`. Successful login creates a random bearer token that expires after 24 hours or when the API restarts; repeated failed logins are rate-limited. Operators can:
 
 - inspect queue depth, active sessions, machine health, CPU/memory, and slot use
 - change asks per session and idle timeout without restarting
