@@ -154,8 +154,17 @@ function authorized(req, state) {
 function prepareHeaders(req, state) {
   const headers = { ...req.headers };
   delete headers["x-machine-access-token"];
-  delete headers.connection;
-  delete headers["proxy-connection"];
+  for (const hopByHop of [
+    "connection",
+    "proxy-connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+  ]) {
+    delete headers[hopByHop];
+  }
   headers.host = openWebUIUrl.host;
   if (headers.origin || headers.upgrade) {
     headers.origin = openWebUIUrl.origin;
@@ -192,7 +201,15 @@ function startProxy(state) {
       return;
     }
 
-    const proxyReq = transport.request(
+    let upstreamResponse;
+    let proxyReq;
+    res.once("close", () => {
+      if (res.writableEnded) return;
+      upstreamResponse?.destroy();
+      proxyReq?.destroy();
+    });
+
+    proxyReq = transport.request(
       {
         hostname: target.hostname,
         port: target.port,
@@ -201,6 +218,7 @@ function startProxy(state) {
         headers,
       },
       (proxyRes) => {
+        upstreamResponse = proxyRes;
         res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
         proxyRes.pipe(res);
       },
