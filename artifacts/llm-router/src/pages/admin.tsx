@@ -157,7 +157,8 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         const data = JSON.parse(event.data as string) as { type: string };
         if (
           data.type === "machine_status_changed" ||
-          data.type === "queue_updated"
+          data.type === "queue_updated" ||
+          data.type === "settings_updated"
         ) {
           invalidateAll();
         }
