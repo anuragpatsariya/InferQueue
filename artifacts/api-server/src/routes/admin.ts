@@ -85,8 +85,12 @@ router.put("/admin/settings", requireAdminAuth, (req, res) => {
   if (maxAsks < previousMaxAsks) {
     for (const session of [...sessions.values()]) {
       if (!session.closing && session.askCount >= maxAsks) {
-        terminateSession(session.clientId, "ask_limit_reached", { schedule: false });
-        sessionsEnded = true;
+        if (session.activeAsks === 0) {
+          terminateSession(session.clientId, "ask_limit_reached", { schedule: false });
+          sessionsEnded = true;
+        } else {
+          session.closing = true;
+        }
       }
     }
   }
