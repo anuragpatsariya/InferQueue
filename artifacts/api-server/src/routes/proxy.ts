@@ -6,6 +6,7 @@ import http from "http";
 import { sessions, machines, settings, type MachineRecord, type SessionRecord } from "../lib/store.js";
 import { sendToClient } from "../lib/wsManager.js";
 import { terminateSession } from "../lib/scheduler.js";
+import { trackSessionSocket } from "../lib/sessionSockets.js";
 import { logger } from "../lib/logger.js";
 import type { Socket } from "net";
 
@@ -315,6 +316,7 @@ export function handleWsProxy(
   }
 
   const { targetBase, machine, session } = resolved;
+  trackSessionSocket(clientId, socket);
   const isHttps = targetBase.protocol === "https:";
   const targetPort = targetBase.port
     ? parseInt(targetBase.port)
