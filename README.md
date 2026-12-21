@@ -239,6 +239,7 @@ To retire a machine, stop the agent and remove the machine in `/admin`; it other
 - browsers cannot report host CPU/memory
 - it cannot enforce the host-agent machine-token boundary
 - non-loopback HTTP machine URLs require `ALLOW_INSECURE_MACHINE_HTTP=true` because machine tokens otherwise cross the network in plaintext
+- loopback HTTP is recognized only for literal `127.0.0.0/8` or `::1` addresses; use `127.0.0.1` rather than a `localhost` hostname for local manual registration
 
 ## End-user behavior
 

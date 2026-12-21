@@ -168,9 +168,12 @@ export default function Host() {
                   <Input
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
-                    placeholder="http://192.168.1.10:3000"
+                    placeholder="https://agent.example.com or http://127.0.0.1:3100"
                     required
                   />
+                  <p className="text-xs text-muted-foreground">
+                    HTTPS is required except for literal loopback IPs or when the operator explicitly allows trusted-network HTTP.
+                  </p>
                 </div>
                 <div className="space-y-2">
                   <Label>Max Concurrent Slots</Label>
