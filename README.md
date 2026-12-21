@@ -251,7 +251,7 @@ node host-agent.mjs
 
 If the router or host-agent certificates use an internal CA, install that CA in the system trust store or start Node with `NODE_EXTRA_CA_CERTS=/path/to/internal-ca.pem`. Configure `PROXY_TLS_CA_FILE` on the router so it trusts host-agent certificates without disabling verification.
 
-`PUBLIC_URL` must be the public tunnel URL that forwards to the agent's port (`3100`), not the Open WebUI port. The agent stores its machine ID and token in `.llm-host-agent-state.json` in its working directory unless `STATE_FILE` is set.
+`PUBLIC_URL` must be the public tunnel URL that forwards to the agent's port (`3100`), not the Open WebUI port. The agent stores its machine ID, token, and registered public URL in `.llm-host-agent-state.json` in its working directory unless `STATE_FILE` is set; if `PUBLIC_URL` changes, it re-registers so the router does not keep routing sessions to the old endpoint.
 
 The agent:
 

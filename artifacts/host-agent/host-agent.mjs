@@ -93,10 +93,21 @@ async function registerMachine() {
   }
 
   const data = await response.json();
-  const state = { machineId: data.machine.id, machineToken: data.token };
+  const state = { machineId: data.machine.id, machineToken: data.token, publicUrl };
   saveState(state);
   log("machine registered", { machineId: state.machineId });
   return state;
+}
+
+async function deregisterMachine(state) {
+  const response = await fetch(`${routerUrl}/api/machines/${encodeURIComponent(state.machineId)}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: state.machineToken }),
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`deregistration failed: HTTP ${response.status} ${await response.text()}`);
+  }
 }
 
 let cpuSample = null;
@@ -145,6 +156,11 @@ async function restoreOrRegister() {
     const existing = loadState();
     try {
       if (existing?.machineId && existing?.machineToken) {
+        if (existing.publicUrl !== publicUrl) {
+          log("public URL changed; re-registering machine", { machineId: existing.machineId });
+          await deregisterMachine(existing);
+          return await registerMachine();
+        }
         const heartbeat = await sendHeartbeat(existing);
         if (heartbeat.ok) {
           log("restored machine registration", { machineId: existing.machineId });
