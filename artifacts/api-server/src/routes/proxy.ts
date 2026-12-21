@@ -23,7 +23,9 @@ const ASK_PATHS = new Set([
 ]);
 
 const proxyTlsCaFile = process.env["PROXY_TLS_CA_FILE"];
-const proxyTlsCa = proxyTlsCaFile ? fs.readFileSync(proxyTlsCaFile) : undefined;
+const proxyTlsCa = proxyTlsCaFile
+  ? [...tls.rootCertificates, fs.readFileSync(proxyTlsCaFile, "utf8")]
+  : undefined;
 
 function normalizePath(url: string): string {
   const path = url.split("?", 1)[0] ?? "/";
