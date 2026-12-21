@@ -224,8 +224,6 @@ export function handleHttpProxy(
 
   const { targetBase, machine, session } = resolved;
   const isAsk = isAskRequest(req.method, rest);
-  let finalAsk = false;
-
   if (isAsk) {
     const result = registerAsk(clientId, session);
     if (!result.allowed) {
@@ -236,7 +234,6 @@ export function handleHttpProxy(
       });
       return;
     }
-    finalAsk = result.finalAsk;
   }
 
   const isHttps = targetBase.protocol === "https:";
@@ -262,6 +259,13 @@ export function handleHttpProxy(
     if (!isAsk || askSettled) return;
     askSettled = true;
     session.activeAsks = Math.max(0, session.activeAsks - 1);
+    if (
+      session.closing &&
+      session.activeAsks === 0 &&
+      sessions.get(clientId) === session
+    ) {
+      terminateSession(clientId, "ask_limit_reached");
+    }
   };
 
   const proxyReq = agent.request(options, (proxyRes) => {
@@ -275,19 +279,6 @@ export function handleHttpProxy(
       });
       proxyRes.once("end", settleAsk);
       proxyRes.once("close", settleAsk);
-    }
-
-    if (isAsk && finalAsk) {
-      let ended = false;
-      const endSession = () => {
-        if (ended) return;
-        ended = true;
-        if (sessions.get(clientId) === session) {
-          terminateSession(clientId, "ask_limit_reached");
-        }
-      };
-      proxyRes.on("end", endSession);
-      proxyRes.on("close", endSession);
     }
   });
 
