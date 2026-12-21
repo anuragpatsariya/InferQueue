@@ -14,6 +14,18 @@ interface PersistedState {
   machines?: PersistedMachine[];
 }
 
+const skippedPersistedMachines = new Map<string, PersistedMachine>();
+
+function serializeMachine(machine: MachineRecord): PersistedMachine {
+  return {
+    ...machine,
+    activeUsers: 0,
+    online: false,
+    lastSeen: machine.lastSeen.toISOString(),
+    registeredAt: machine.registeredAt.toISOString(),
+  };
+}
+
 function stateFile(): string {
   return process.env["ROUTER_STATE_FILE"] ?? path.resolve(process.cwd(), ".llm-router-state.json");
 }
@@ -40,6 +52,7 @@ function isPlaintextNonLoopbackUrl(raw: string): boolean {
 
 export function loadPersistedState(): void {
   const file = stateFile();
+  skippedPersistedMachines.clear();
   if (!fs.existsSync(file)) return;
 
   try {
@@ -59,6 +72,7 @@ export function loadPersistedState(): void {
           { machineId: machine.id },
           "Skipping persisted plaintext HTTP machine in production",
         );
+        skippedPersistedMachines.set(machine.id, machine);
         continue;
       }
       machines.set(machine.id, {
@@ -81,15 +95,13 @@ export function savePersistedState(
   nextSettings: RouterSettings = settings,
 ): boolean {
   const file = stateFile();
+  const activeIds = new Set(nextMachines.map((machine) => machine.id));
   const persisted: PersistedState = {
     settings: nextSettings,
-    machines: nextMachines.map((machine) => ({
-      ...machine,
-      activeUsers: 0,
-      online: false,
-      lastSeen: machine.lastSeen.toISOString(),
-      registeredAt: machine.registeredAt.toISOString(),
-    })),
+    machines: [
+      ...nextMachines.map(serializeMachine),
+      ...[...skippedPersistedMachines.values()].filter((machine) => !activeIds.has(machine.id)),
+    ],
   };
 
   try {
