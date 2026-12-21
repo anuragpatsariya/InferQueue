@@ -19,7 +19,9 @@ const QUEUE_CONNECTION_GRACE_MS = 120_000;
 export function buildProxyUrl(clientId: string, proxyId: string): string {
   const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
   if (template) {
-    return template.replaceAll("{sessionId}", encodeURIComponent(proxyId));
+    return template
+      .replaceAll("{sessionId}", encodeURIComponent(proxyId))
+      .replaceAll("{clientId}", encodeURIComponent(proxyId));
   }
   return `/api/proxy/${encodeURIComponent(clientId)}/`;
 }

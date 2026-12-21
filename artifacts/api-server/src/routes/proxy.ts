@@ -28,9 +28,16 @@ function normalizePath(url: string): string {
 
 function proxyHostSuffix(): string | null {
   const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
-  if (!template?.includes("{sessionId}")) return null;
+  if (
+    !template ||
+    (!template.includes("{sessionId}") && !template.includes("{clientId}"))
+  ) {
+    return null;
+  }
   try {
-    const sample = new URL(template.replaceAll("{sessionId}", "client"));
+    const sample = new URL(
+      template.replaceAll("{sessionId}", "client").replaceAll("{clientId}", "client"),
+    );
     const prefix = `${sample.hostname.split(".", 1)[0]}.`;
     if (!sample.hostname.startsWith(prefix)) return null;
     return sample.hostname.slice("client".length);
