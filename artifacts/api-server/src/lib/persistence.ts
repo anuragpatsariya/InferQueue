@@ -90,6 +90,13 @@ export function loadPersistedState(): void {
   }
 }
 
+export function removeSkippedPersistedMachine(machineId: string, token: unknown): boolean {
+  const machine = skippedPersistedMachines.get(machineId);
+  if (!machine || machine.token !== token) return false;
+  skippedPersistedMachines.delete(machineId);
+  return true;
+}
+
 export function savePersistedState(
   nextMachines: MachineRecord[] = [...machines.values()],
   nextSettings: RouterSettings = settings,

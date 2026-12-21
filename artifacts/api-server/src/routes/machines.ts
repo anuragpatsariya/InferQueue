@@ -10,7 +10,7 @@ import {
 } from "../lib/store.js";
 import { runScheduler, terminateSession } from "../lib/scheduler.js";
 import { broadcastAll } from "../lib/wsManager.js";
-import { savePersistedState } from "../lib/persistence.js";
+import { savePersistedState, removeSkippedPersistedMachine } from "../lib/persistence.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
 import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
@@ -160,13 +160,21 @@ router.post("/machines", (req, res) => {
 router.delete("/machines/:machineId", (req, res) => {
   const { machineId } = req.params;
   const machine = machines.get(machineId);
+  const body = req.body as { token?: string };
 
   if (!machine) {
-    res.status(404).json({ error: "Machine not found" });
+    if (!removeSkippedPersistedMachine(machineId, body.token)) {
+      res.status(404).json({ error: "Machine not found" });
+      return;
+    }
+    if (!savePersistedState()) {
+      res.status(500).json({ error: "Failed to persist machine removal" });
+      return;
+    }
+    res.json({ success: true, message: "Machine deregistered" });
     return;
   }
 
-  const body = req.body as { token?: string };
   if (body.token !== machine.token) {
     res.status(401).json({ error: "Invalid token" });
     return;
