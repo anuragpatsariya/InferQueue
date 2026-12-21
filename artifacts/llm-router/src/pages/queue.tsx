@@ -10,9 +10,25 @@ interface WsEvent {
   position?: number;
   total?: number;
   proxyUrl?: string;
-  sessionCount?: number;
   machineName?: string;
+  askCount?: number;
+  maxAsks?: number;
   reason?: string;
+}
+
+function expiryMessage(reason?: string): string {
+  switch (reason) {
+    case "ask_limit_reached":
+      return "Ask limit reached. Join the queue again for another session.";
+    case "idle_timeout":
+      return "Your session expired because it was idle. Join the queue again when ready.";
+    case "machine_offline":
+      return "Host machine went offline. You were placed back in the queue.";
+    case "admin_kicked":
+      return "Your session was ended by an operator.";
+    default:
+      return "Your session was terminated.";
+  }
 }
 
 export default function Queue() {
@@ -21,8 +37,10 @@ export default function Queue() {
   );
   const [position, setPosition] = useState<number | null>(null);
   const [proxyUrl, setProxyUrl] = useState<string | null>(null);
-  const [sessionCount, setSessionCount] = useState(0);
+  const [askCount, setAskCount] = useState(0);
+  const [maxAsks, setMaxAsks] = useState<number | null>(null);
   const [machineName, setMachineName] = useState<string | null>(null);
+  const [endedReason, setEndedReason] = useState<string | null>(null);
 
   const joinMutation = useJoinQueue();
   const leaveMutation = useLeaveQueue();
@@ -33,47 +51,82 @@ export default function Queue() {
   useEffect(() => {
     if (!clientId) return;
 
-    const wsUrl = new URL(
-      `/api/ws?clientId=${encodeURIComponent(clientId)}`,
-      window.location.origin,
-    );
-    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+    let disposed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const ws = new WebSocket(wsUrl.toString());
-    wsRef.current = ws;
+    const connect = () => {
+      const wsUrl = new URL(
+        `/api/ws?clientId=${encodeURIComponent(clientId)}`,
+        window.location.origin,
+      );
+      wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
 
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data as string) as WsEvent;
-        if (data.type === "queue_position" && data.position !== undefined) {
-          setPosition(data.position);
-          setProxyUrl(null);
-        } else if (data.type === "session_assigned" && data.proxyUrl) {
-          setProxyUrl(data.proxyUrl);
-          setSessionCount(data.sessionCount ?? 1);
-          setMachineName(data.machineName ?? null);
-          setPosition(null);
-        } else if (data.type === "session_expired") {
-          setProxyUrl(null);
-          setSessionCount(0);
-          setMachineName(null);
-          if (data.reason !== "all_released") {
-            toast({
-              title: "Session ended",
-              description:
-                data.reason === "machine_offline"
-                  ? "Host machine went offline. Please rejoin the queue."
-                  : "Your session was terminated.",
-              variant: "destructive",
-            });
+      const ws = new WebSocket(wsUrl.toString());
+      wsRef.current = ws;
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data as string) as WsEvent;
+          if (data.type === "state_reset") {
+            setPosition(null);
+            setProxyUrl(null);
+            setAskCount(0);
+            setMaxAsks(null);
+            setMachineName(null);
+            setEndedReason(null);
+          } else if (data.type === "queue_position" && data.position !== undefined) {
+            setPosition(data.position);
+            setProxyUrl(null);
+            setEndedReason(null);
+          } else if (data.type === "session_assigned" && data.proxyUrl) {
+            setProxyUrl(data.proxyUrl);
+            setAskCount(data.askCount ?? 0);
+            setMaxAsks(data.maxAsks ?? null);
+            setMachineName(data.machineName ?? null);
+            setPosition(null);
+            setEndedReason(null);
+          } else if (data.type === "queue_removed") {
+            setPosition(null);
+          } else if (data.type === "ask_update") {
+            setAskCount(data.askCount ?? 0);
+            setMaxAsks(data.maxAsks ?? null);
+          } else if (data.type === "settings_updated") {
+            setMaxAsks(data.maxAsks ?? null);
+          } else if (data.type === "session_expired") {
+            if (data.maxAsks !== undefined) setMaxAsks(data.maxAsks);
+            if (data.reason === "ask_limit_reached") {
+              setEndedReason(data.reason);
+            } else {
+              setProxyUrl(null);
+              setAskCount(0);
+              setMaxAsks(null);
+              setMachineName(null);
+              setEndedReason(null);
+            }
+            if (data.reason !== "all_released") {
+              toast({
+                title: "Session ended",
+                description: expiryMessage(data.reason),
+                variant: "destructive",
+              });
+            }
           }
+        } catch {
         }
-      } catch {
-      }
+      };
+
+      ws.onclose = () => {
+        if (disposed) return;
+        reconnectTimer = setTimeout(connect, 2000);
+      };
     };
 
+    connect();
+
     return () => {
-      ws.close();
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
       wsRef.current = null;
     };
   }, [clientId, toast]);
@@ -88,6 +141,8 @@ export default function Queue() {
           localStorage.setItem("llm_client_id", id);
           if (data.alreadyAssigned && data.proxyUrl) {
             setProxyUrl(data.proxyUrl);
+            setAskCount(data.askCount ?? 0);
+            setMaxAsks(data.maxAsks ?? null);
             setPosition(null);
           } else {
             setPosition(data.position);
@@ -108,7 +163,8 @@ export default function Queue() {
         onSuccess: () => {
           setPosition(null);
           setProxyUrl(null);
-          setSessionCount(0);
+          setAskCount(0);
+          setMaxAsks(null);
         },
       },
     );
@@ -120,26 +176,26 @@ export default function Queue() {
       { clientId, data: { wantsMore } },
       {
         onSuccess: (data) => {
-          if (data.requeued) {
+          if (!data.requeued) {
             setProxyUrl(null);
-            setSessionCount(0);
-            setPosition(null);
-            toast({ title: data.message });
-          } else if (data.sessionCount > 0) {
-            setSessionCount(data.sessionCount);
-            toast({ title: data.message });
-          } else {
-            setProxyUrl(null);
-            setSessionCount(0);
+            setAskCount(0);
+            setMaxAsks(null);
             setMachineName(null);
-            toast({ title: data.message });
           }
+          toast({ title: data.message });
         },
         onError: () => {
           toast({ title: "Failed to release session", variant: "destructive" });
         },
       },
     );
+  };
+
+  const handleJoinAgain = () => {
+    setProxyUrl(null);
+    setEndedReason(null);
+    setMachineName(null);
+    handleJoin();
   };
 
   if (proxyUrl) {
@@ -149,33 +205,45 @@ export default function Queue() {
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-2 w-2 rounded-full bg-green-500 animate-pulse shrink-0" />
             <span className="text-sm font-mono text-white/80 truncate">
-              SESSION ACTIVE{machineName ? ` · ${machineName}` : ""}
+              {endedReason ? "ASK LIMIT REACHED" : "SESSION ACTIVE"}{machineName ? ` · ${machineName}` : ""}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-xs font-mono text-white/50 flex items-center gap-1">
               <MessageSquare className="h-3 w-3" />
-              {sessionCount} chat{sessionCount !== 1 ? "s" : ""}
+              {askCount}/{maxAsks ?? "—"} asks
             </span>
-            <Button
-              size="sm"
-              variant="outline"
-              className="border-white/20 text-white/70 hover:text-white hover:bg-white/10"
-              onClick={() => handleRelease(true)}
-              disabled={releaseMutation.isPending}
-              title="Release this chat and rejoin the queue for another slot"
-            >
-              <RefreshCw className="h-3.5 w-3.5 mr-1" />
-              Requeue
-            </Button>
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={() => handleRelease(false)}
-              disabled={releaseMutation.isPending}
-            >
-              Done
-            </Button>
+            {endedReason ? (
+              <Button
+                size="sm"
+                onClick={handleJoinAgain}
+                disabled={joinMutation.isPending}
+              >
+                Join Queue Again
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="border-white/20 text-white/70 hover:text-white hover:bg-white/10"
+                  onClick={() => handleRelease(true)}
+                  disabled={releaseMutation.isPending}
+                  title="Release this session and rejoin the queue"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                  Done & Requeue
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => handleRelease(false)}
+                  disabled={releaseMutation.isPending}
+                >
+                  Done
+                </Button>
+              </>
+            )}
           </div>
         </header>
         <iframe

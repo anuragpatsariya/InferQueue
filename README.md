@@ -1,133 +1,163 @@
 # LLM Router
 
-A central router that lets a group of users share a pool of host machines running [Open WebUI](https://github.com/open-webui/open-webui). Users join a single FIFO queue from one URL; the router assigns each user to the least-loaded available machine and proxies their chat session through. Host owners contribute their machines to the pool from a simple web page.
+A central router that lets a group share a pool of machines running [Open WebUI](https://github.com/open-webui/open-webui). Users join one FIFO queue, receive a temporary isolated chat session, and are automatically requeued or disconnected when their session ends. Host owners contribute machines through a lightweight host agent.
 
-## What's in the box
+## What it does
 
-- **Queue page (`/`)** — Users click *Join Queue*, watch their position update live, and get auto-routed to a free machine.
-- **Host page (`/host`)** — Machine owners register their Open WebUI instance and stay connected with a heartbeat.
-- **Control Tower (`/admin`)** — Password-protected dashboard showing the pool, the queue, and active sessions. Operators can kick sessions, requeue users, or remove machines.
-- **Per-user limits** — Each user can hold at most 2 concurrent chat slots; the scheduler hands out one slot at a time in true FIFO order.
-- **Live updates** — Queue position, machine status, and session events stream over WebSocket.
+- **Queue page (`/`)** — users join a FIFO queue and are routed when capacity opens.
+- **One slot per user** — every assigned user gets one Open WebUI session.
+- **Configurable ask limit** — each session allows a configurable number of completion requests (default 5). Regenerations count as asks. The final response is allowed to finish, then the session closes.
+- **Idle and disconnect expiry** — connected sessions expire after a configurable number of minutes without an active ask (default 15). Disconnected users get a short reconnection grace period before their queue entry or session is released.
+- **Host page (`/host`)** — manual host registration fallback. Production hosts should use the host agent.
+- **Control Tower (`/admin`)** — password-protected dashboard with pool, queue, session, runtime settings, kick/requeue, remove-user, and remove-machine controls.
+- **Per-user Open WebUI identity** — the router injects trusted identity headers so each queue client gets a stable pseudonymous Open WebUI user on a given host without exposing the reusable router client ID to that host.
+- **Host agent** — reports real CPU/memory, heartbeats independently of a browser tab, and prevents direct public access from bypassing the router.
+- **Lightweight persistence** — machine registrations and admin settings survive restart in a small JSON state file. Queue entries and active sessions are intentionally ephemeral.
+- **Live updates** — queue position, machine status, and session events stream over WebSocket.
 
----
+## Architecture
 
-## For service operators — running the router
+```
+Users ─► router.example.com ─┐
+                             │  queue/admin/host UI + API
+Admin ─► router.example.com ─┘
+              │
+              │ session assignment
+              ▼
+   <session-id>.sessions.example.com
+              │
+              │ authenticated reverse proxy
+              ▼
+       host agent on host machine
+              │
+              ▼
+       Open WebUI on 127.0.0.1
+```
 
-The router is two processes:
+Open WebUI [cannot run under a subpath](https://docs.openwebui.com/faq/): it generates root-relative `/api`, `/ws`, and asset URLs. Production deployments therefore use **opaque session-specific subdomains** rather than `/api/proxy/:clientId/` paths, so upstream hosts never receive the reusable queue client ID in the iframe origin. The legacy path proxy remains only as a development fallback.
 
-- **API server** (`@workspace/api-server`) — Node.js + Express + WebSocket. Handles registration, the queue, sessions, admin auth, and proxies traffic to host machines.
-- **Frontend** (`@workspace/llm-router`) — Static React app (Vite build). Served as plain HTML/JS/CSS files.
-
-Put both behind a single reverse proxy (Caddy, nginx, Traefik — whichever you like). Nothing in the stack is tied to any particular host.
+## Operator setup
 
 ### Requirements
 
-- Node.js **20+**
-- pnpm **9+** (`npm i -g pnpm`)
-- A public hostname with TLS (Let's Encrypt via Caddy/nginx works fine)
-- No database required — everything is in memory
+- Node.js 20+
+- pnpm 9+
+- One primary hostname, such as `router.example.com`
+- One wildcard hostname, such as `*.sessions.example.com`
+- TLS for both hostnames (normally a wildcard certificate)
+- No external database
 
-### Install & build
+### Build
 
 ```bash
 git clone <this-repo> llm-router
 cd llm-router
 pnpm install
-
-# Build both pieces
 pnpm --filter @workspace/api-spec run codegen
 pnpm --filter @workspace/api-server run build
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run build
 ```
 
-That produces:
-- `artifacts/api-server/dist/index.mjs` — the Node bundle
-- `artifacts/llm-router/dist/public/` — the static frontend
+Outputs:
 
-`PORT` and `BASE_PATH` are only consulted at build time for the frontend (Vite uses `BASE_PATH` to write correct asset URLs). Use `BASE_PATH=/` if you serve at the root of a hostname; use e.g. `BASE_PATH=/router/` if you serve under a subpath.
+- `artifacts/api-server/dist/index.mjs` — API, scheduler, WebSocket, and reverse proxy
+- `artifacts/llm-router/dist/public/` — static frontend
+- `artifacts/host-agent/host-agent.mjs` — dependency-free host agent
 
-### Environment variables
+### API environment variables
 
-| Variable | Where | Required | Description |
-|---|---|---|---|
-| `PORT` | api-server | yes | Port the API listens on (e.g. `8080`). |
-| `ADMIN_PASSWORD` | api-server | yes | Password for the Control Tower at `/admin`. |
-| `MACHINE_REG_TOKEN` | api-server | recommended | Long random string. If set, hosts must send it as `X-Registration-Token` to register. Without it, anyone who finds your URL can add a machine to your pool. |
-| `PROXY_TLS_INSECURE` | api-server | no | Set to `true` only if you proxy to an HTTPS host with a self-signed cert. Default is to verify certificates. |
-| `LOG_LEVEL` | api-server | no | `debug` / `info` / `warn` / `error`. Default `info`. |
-| `NODE_ENV` | api-server | no | Set to `production` to disable pretty log formatting. |
+| Variable | Required | Description |
+|---|---:|---|
+| `PORT` | yes | API/proxy listen port, such as `8080`. |
+| `ADMIN_PASSWORD` | yes | Password for `/admin`. |
+| `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{sessionId}`, such as `https://{sessionId}.sessions.example.com`. |
+| `ROUTER_PUBLIC_ORIGIN` | production | Main UI origin, such as `https://router.example.com`; used in proxied CSP frame rules. |
+| `MACHINE_REG_TOKEN` | recommended | Shared registration secret required when hosts register. |
+| `ROUTER_STATE_FILE` | no | JSON state path. Default: `.llm-router-state.json` in the server working directory. |
+| `PROXY_TLS_INSECURE` | no | Set `true` only for upstream HTTPS endpoints with self-signed certificates. |
+| `ALLOW_INSECURE_MACHINE_HTTP` | no | Set `true` only on trusted private networks to register non-loopback HTTP machine URLs. HTTPS is required otherwise. |
+| `LOG_LEVEL` | no | `debug`, `info`, `warn`, or `error`. |
+| `NODE_ENV` | no | Use `production` for structured production logs. |
 
-### Run the API server
+Example:
 
 ```bash
 cd artifacts/api-server
 export PORT=8080
-export ADMIN_PASSWORD="choose-a-strong-password"
-export MACHINE_REG_TOKEN="long-random-string"
+export ADMIN_PASSWORD='choose-a-strong-password'
+export MACHINE_REG_TOKEN='long-random-string'
+export SESSION_PROXY_URL_TEMPLATE='https://{sessionId}.sessions.example.com'
+export ROUTER_PUBLIC_ORIGIN='https://router.example.com'
+export ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
 export NODE_ENV=production
 node --enable-source-maps dist/index.mjs
 ```
 
-### Serve the frontend
-
-The frontend is just static files. Serve `artifacts/llm-router/dist/public/` with whatever you already use (nginx, Caddy, Apache, even `npx serve`).
-
 ### Reverse proxy
 
-Both pieces must live behind the **same hostname** so the frontend's same-origin calls to `/api/*` and `/api/ws` reach the API server, and so the proxy URLs (`/api/proxy/:clientId/*`) work for end users.
+The primary hostname serves the static frontend and `/api/*`. The wildcard session hostname forwards everything to the API server while preserving the original `Host` header.
 
-Nginx example (`/etc/nginx/sites-available/llm-router`):
+Nginx example:
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl http2;
     server_name router.example.com;
 
-    ssl_certificate     /etc/letsencrypt/live/router.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/router.example.com/privkey.pem;
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
 
-    # API + WebSocket (must come before the static catch-all)
     location /api/ {
-        proxy_pass         http://127.0.0.1:8080;
+        proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
-        proxy_set_header   Host              $host;
-        proxy_set_header   X-Real-IP         $remote_addr;
-        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header   X-Forwarded-Proto $scheme;
-        # WebSocket upgrades
-        proxy_set_header   Upgrade           $http_upgrade;
-        proxy_set_header   Connection        "upgrade";
-        # Disable buffering so streaming chat responses flow through
-        proxy_buffering    off;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
         proxy_read_timeout 3600s;
     }
 
-    # Frontend (static build)
     root /var/www/llm-router;
     index index.html;
     location / {
         try_files $uri $uri/ /index.html;
     }
 }
-```
 
-Caddyfile equivalent:
+server {
+    listen 443 ssl http2;
+    server_name *.sessions.example.com;
 
-```
-router.example.com {
-    handle /api/* {
-        reverse_proxy 127.0.0.1:8080
-    }
-    handle {
-        root * /var/www/llm-router
-        try_files {path} /index.html
-        file_server
+    ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        # Preserve the client-specific subdomain; the router uses it to resolve the session.
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        client_max_body_size 100m;
     }
 }
 ```
 
-### Run as a service (systemd)
+DNS must resolve every `*.sessions.example.com` name to this proxy. TLS normally requires a wildcard certificate.
+
+### systemd example
 
 `/etc/systemd/system/llm-router.service`:
 
@@ -149,144 +179,138 @@ User=llm-router
 WantedBy=multi-user.target
 ```
 
-`/etc/llm-router.env`:
+## Host owner setup
 
-```
-PORT=8080
-ADMIN_PASSWORD=choose-a-strong-password
-MACHINE_REG_TOKEN=long-random-string
-NODE_ENV=production
-```
+The recommended host architecture is:
 
-Enable and start:
+1. Open WebUI listens only on loopback.
+2. The host agent listens locally and is the only service exposed through the tunnel.
+3. The tunnel points at the host agent, not directly at Open WebUI.
+4. The router authenticates to the host agent using the per-machine token.
+5. The host agent strips that token and forwards only router-supplied trusted user identity headers to Open WebUI.
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now llm-router
-```
-
-### Verifying the install
-
-- `curl https://router.example.com/api/health` should return 200 (or any non-5xx).
-- Visit `https://router.example.com/admin` and sign in with `ADMIN_PASSWORD`. You should see an empty Host Pool and an empty Queue.
-- Visit `https://router.example.com/` in another tab and confirm the queue page loads.
-
----
-
-## For host owners — adding a machine to the pool
-
-You'll need a machine with a GPU (or CPU if you're patient) and the public URL of the router service from the operator (e.g. `https://router.example.com`).
-
-### 1. Run Open WebUI on your machine
-
-The standard Docker command works:
+### 1. Run Open WebUI with trusted headers
 
 ```bash
-docker run -d -p 3000:8080 \
+docker run -d \
+  -p 127.0.0.1:3000:8080 \
+  -e WEBUI_AUTH_TRUSTED_EMAIL_HEADER=X-User-Email \
+  -e WEBUI_AUTH_TRUSTED_NAME_HEADER=X-User-Name \
   -v open-webui:/app/backend/data \
   --name open-webui --restart always \
   ghcr.io/open-webui/open-webui:main
 ```
 
-Open `http://localhost:3000` once to confirm it boots, then create at least one model so users have something to chat with.
+Keep Open WebUI authentication enabled. Do not expose port 3000 publicly.
 
-### 2. Make your machine reachable from the router
+### 2. Copy and run the host agent
 
-The router lives on the public internet, so it needs a way to reach Open WebUI on your machine. Pick whichever of these you're comfortable with:
+The agent is a single dependency-free Node script: `artifacts/host-agent/host-agent.mjs`. Copy it to the host, then run:
 
-- **Tailscale Funnel** (free, easiest) — gives you a stable `https://yourbox.your-tailnet.ts.net` URL.
-- **Cloudflare Tunnel** (`cloudflared`) — same idea, also free.
-- **ngrok** — quickest for testing.
-- **Port forward + DDNS** — works if you control your home router.
-
-You should end up with a URL the public internet can hit, like `https://yourbox.your-tailnet.ts.net` or `http://203.0.113.5:3000`.
-
-> Don't expose Open WebUI to the public without a tunnel/auth — anyone could hit it directly otherwise.
-
-### 3. Register on the router
-
-1. On the host machine, open `https://<router-url>/host` in a browser.
-2. Fill out:
-   - **Machine Name** — anything memorable, e.g. `RTX-4090-Living-Room`.
-   - **Open WebUI URL** — the public URL from step 2.
-   - **Max Concurrent Slots** — how many users this machine can serve at once (start with 1–2 and tune from there).
-   - **Registration Token** — paste the `MACHINE_REG_TOKEN` your operator gave you, if they set one.
-3. Click **Register & Connect**. Leave the page open.
-
-That browser tab is what keeps your machine in the pool. It sends a heartbeat every 10 seconds; if you close it, your machine drops out of the pool ~30 seconds later. The page also shows live slots used, CPU, and memory so you can see what's happening.
-
-To take your machine offline, just close the tab (or click **Deregister** on the page).
-
----
-
-## For end users — using the service
-
-You only need a URL from the operator (e.g. `https://router.example.com`).
-
-1. Open the URL in your browser.
-2. Click **Join Queue**. You'll see your position update live.
-3. When a slot opens, the chat interface loads in the same page. Use it like normal Open WebUI.
-4. Click **Done** when you're finished so the slot frees up for the next person. Click **Request another slot** if you want a second concurrent chat (max 2 per user).
-
-Your client ID is stored in your browser; closing the tab while you have an active session keeps the slot until the operator kicks it or you return and click Done.
-
----
-
-## Architecture at a glance
-
-```
-                           ┌─────────────────────┐
-   Users ─── /             │                     │      Hosts ─── /host
-   Admin ─── /admin  ───►  │   LLM Router        │ ◄───  (browser tab
-                           │   (this app)        │        sending heartbeats)
-                           │                     │
-                           │  • FIFO queue       │
-                           │  • Pool registry    │
-                           │  • Session manager  │
-                           │  • HTTP+WS proxy    │
-                           └──────────┬──────────┘
-                                      │
-                  proxied chat traffic │
-                                      ▼
-                           ┌─────────────────────┐
-                           │   Open WebUI        │
-                           │   on host machine   │
-                           └─────────────────────┘
+```bash
+export ROUTER_URL='https://router.example.com'
+export REGISTRATION_TOKEN='long-random-string-from-operator'
+export PUBLIC_URL='https://host-agent.example.net'
+export OPEN_WEBUI_URL='http://127.0.0.1:3000'
+export MACHINE_NAME='RTX-4090-Living-Room'
+export MAX_SLOTS=1
+export LISTEN_PORT=3100
+node host-agent.mjs
 ```
 
-## Tech stack
+`PUBLIC_URL` must be the public tunnel URL that forwards to the agent's port (`3100`), not the Open WebUI port. The agent stores its machine ID and token in `.llm-host-agent-state.json` in its working directory unless `STATE_FILE` is set.
 
-- **Backend** — Node.js + Express + `ws`, bundled with esbuild. No database.
-- **Frontend** — React + Vite + Tailwind + shadcn/ui. Static build.
-- **API contract** — OpenAPI 3 (`lib/api-spec/openapi.yaml`), with React Query hooks and Zod validators generated by Orval.
-- **Monorepo** — pnpm workspaces.
+The agent:
 
-## Project layout
+- registers the machine once and reuses the registration across restarts
+- heartbeats every 10 seconds
+- reports real CPU and memory utilization
+- rejects requests without the per-machine router token
+- requires router-injected trusted user identity headers
+- proxies HTTP and WebSocket traffic to loopback Open WebUI
 
-```
-artifacts/
-  api-server/        Express + WebSocket router
-  llm-router/        React frontend (queue, host, admin pages)
-  mockup-sandbox/    Component preview server (design-time only)
-lib/
-  api-spec/          OpenAPI source + Orval codegen config
-  api-client-react/  Generated React Query hooks
-  api-zod/           Generated Zod schemas
-```
+To retire a machine, stop the agent and remove the machine in `/admin`; it otherwise remains visible as offline because registrations are persistent. Deleting the agent state file causes the next start to register as a new machine.
+
+### Browser registration fallback
+
+`/host` still supports manual registration. It now accepts the registration token when `MACHINE_REG_TOKEN` is enabled. This mode is only for development or trusted private networks because:
+
+- closing the browser tab stops heartbeats
+- browsers cannot report host CPU/memory
+- it cannot enforce the host-agent machine-token boundary
+- non-loopback HTTP machine URLs require `ALLOW_INSECURE_MACHINE_HTTP=true` because machine tokens otherwise cross the network in plaintext
+- loopback HTTP is recognized only for literal `127.0.0.0/8` or `::1` addresses; use `127.0.0.1` rather than a `localhost` hostname for local manual registration
+
+## End-user behavior
+
+1. Open the router URL.
+2. Click **Join Queue**.
+3. When assigned, use Open WebUI normally.
+4. A session ends when the user clicks **Done**, reaches the ask limit, is idle too long, remains disconnected past the reconnection grace period, is kicked, or the machine goes offline.
+5. Click **Done & Requeue** to release the current slot and enter the queue again.
+
+Ask counting is endpoint-based: POSTs to Open WebUI completion endpoints such as `/api/chat/completions`, `/api/v1/messages`, and Ollama/OpenAI-compatible completion routes each consume one ask.
+
+## Persistence model
+
+The router intentionally uses a small atomic JSON file rather than Postgres:
+
+- persisted: machine registrations, machine tokens, runtime settings
+- not persisted: waiting queue, active sessions, live capacity
+
+After restart, registered machines come back offline and become online again when their host agents heartbeat. Queue users and active users must join again. This is the resource-effective fit for the router because runtime scheduling state is transient and there is no relational data model.
+
+The unused Postgres/Drizzle scaffold was removed rather than replaced with a database service.
+
+## Admin console
+
+`/admin` requires `ADMIN_PASSWORD`. Operators can:
+
+- inspect queue depth, active sessions, machine health, CPU/memory, and slot use
+- change asks per session and idle timeout without restarting
+- remove waiting users
+- kick active sessions
+- end sessions and requeue their users
+- remove machines from the pool
+
+Settings changes apply immediately, including to active sessions' subsequent asks.
 
 ## Local development
-
-If you want to run the stack on your own machine for development:
 
 ```bash
 pnpm install
 pnpm --filter @workspace/api-spec run codegen
 
-# Terminal 1 — API server (rebuilds on every start)
-PORT=8080 ADMIN_PASSWORD=dev pnpm --filter @workspace/api-server run dev
+# Terminal 1
+PORT=8080 \
+ADMIN_PASSWORD=dev \
+SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.lvh.me:8080' \
+ROUTER_PUBLIC_ORIGIN='http://localhost:5173' \
+pnpm --filter @workspace/api-server run dev
 
-# Terminal 2 — frontend with hot reload
+# Terminal 2
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
 ```
 
-Then open `http://localhost:5173/`. The frontend talks to the API via same-origin `/api/*`, so for local dev you'll want a tiny proxy or the same nginx/Caddy setup pointed at `127.0.0.1:5173` and `127.0.0.1:8080`.
+Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so session URLs such as `http://<session-id>.lvh.me:8080` reach the API server directly with the required wildcard host.
+
+## Project layout
+
+```
+artifacts/
+  api-server/        Express API, scheduler, WebSocket, reverse proxy
+  host-agent/        Dependency-free machine agent and secure upstream proxy
+  llm-router/        React frontend (queue, host, admin pages)
+  mockup-sandbox/    Component preview server (design-time only)
+lib/
+  api-spec/          OpenAPI source + Orval config
+  api-client-react/  Generated React Query hooks
+  api-zod/           Generated Zod schemas
+```
+
+## Tech stack
+
+- Backend: Node.js, Express, `ws`, esbuild
+- Frontend: React, Vite, Tailwind, shadcn/ui, React Query
+- API contract: OpenAPI 3 + Orval-generated hooks and Zod schemas
+- State: in-memory runtime state plus atomic JSON persistence

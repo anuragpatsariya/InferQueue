@@ -1,15 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import type { SVGProps } from "react";
 import { Layout } from "@/components/Layout";
-import { useGetStats, getGetStatsQueryKey, useListMachines, getListMachinesQueryKey, useGetQueue, getGetQueueQueryKey, useListSessions, getListSessionsQueryKey } from "@workspace/api-client-react";
+import {
+  useGetStats,
+  getGetStatsQueryKey,
+  useListMachines,
+  getListMachinesQueryKey,
+  useGetQueue,
+  getGetQueueQueryKey,
+  useListSessions,
+  getListSessionsQueryKey,
+  useGetAdminSettings,
+  getGetAdminSettingsQueryKey,
+  useUpdateAdminSettings,
+  useKickSession,
+  useLeaveQueue,
+  useAdminRemoveMachine,
+} from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Activity, HardDrive, LogOut, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { AdminLogin } from "@/components/AdminLogin";
 import { getAdminToken, logoutAdmin, verifyAdmin } from "@/lib/adminAuth";
+import { useToast } from "@/hooks/use-toast";
 
 function ServerIcon(props: SVGProps<SVGSVGElement>) {
   return (
@@ -72,11 +90,57 @@ export default function Admin() {
 
 function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data: stats } = useGetStats({ query: { queryKey: getGetStatsQueryKey(), refetchInterval: 10000 } });
   const { data: machineList } = useListMachines({ query: { queryKey: getListMachinesQueryKey(), refetchInterval: 15000 } });
   const { data: queueData } = useGetQueue({ query: { queryKey: getGetQueueQueryKey(), refetchInterval: 10000 } });
   const { data: sessions } = useListSessions({ query: { queryKey: getListSessionsQueryKey(), refetchInterval: 10000 } });
+  const { data: adminSettings } = useGetAdminSettings({ query: { queryKey: getGetAdminSettingsQueryKey() } });
+
+  const updateSettings = useUpdateAdminSettings();
+  const kickSession = useKickSession();
+  const leaveQueue = useLeaveQueue();
+  const removeMachine = useAdminRemoveMachine();
+
+  const [maxAsks, setMaxAsks] = useState("5");
+  const [idleMinutes, setIdleMinutes] = useState("15");
+
+  useEffect(() => {
+    if (!adminSettings) return;
+    setMaxAsks(String(adminSettings.maxAsksPerSession));
+    setIdleMinutes(String(adminSettings.sessionIdleTimeoutMinutes));
+  }, [adminSettings]);
+
+  const invalidateAll = () => {
+    void queryClient.invalidateQueries({ queryKey: getGetStatsQueryKey() });
+    void queryClient.invalidateQueries({ queryKey: getListMachinesQueryKey() });
+    void queryClient.invalidateQueries({ queryKey: getGetQueueQueryKey() });
+    void queryClient.invalidateQueries({ queryKey: getListSessionsQueryKey() });
+    void queryClient.invalidateQueries({ queryKey: getGetAdminSettingsQueryKey() });
+  };
+
+  const actionError = (fallback: string) => () => {
+    toast({ title: fallback, variant: "destructive" });
+  };
+
+  const saveSettings = () => {
+    updateSettings.mutate(
+      {
+        data: {
+          maxAsksPerSession: Number(maxAsks),
+          sessionIdleTimeoutMinutes: Number(idleMinutes),
+        },
+      },
+      {
+        onSuccess: () => {
+          toast({ title: "Runtime settings saved" });
+          invalidateAll();
+        },
+        onError: actionError("Failed to save settings"),
+      },
+    );
+  };
 
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -93,12 +157,10 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
         const data = JSON.parse(event.data as string) as { type: string };
         if (
           data.type === "machine_status_changed" ||
-          data.type === "queue_updated"
+          data.type === "queue_updated" ||
+          data.type === "settings_updated"
         ) {
-          void queryClient.invalidateQueries({ queryKey: getGetStatsQueryKey() });
-          void queryClient.invalidateQueries({ queryKey: getListMachinesQueryKey() });
-          void queryClient.invalidateQueries({ queryKey: getGetQueueQueryKey() });
-          void queryClient.invalidateQueries({ queryKey: getListSessionsQueryKey() });
+          invalidateAll();
         }
       } catch {
       }
@@ -165,6 +227,43 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
           </Card>
         </div>
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Runtime Settings</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div className="space-y-2">
+              <Label>Asks per session</Label>
+              <Input
+                type="number"
+                min={1}
+                max={100}
+                value={maxAsks}
+                onChange={(e) => setMaxAsks(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Users get one slot and this many completion requests before requeueing.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label>Idle timeout (minutes)</Label>
+              <Input
+                type="number"
+                min={1}
+                max={1440}
+                value={idleMinutes}
+                onChange={(e) => setIdleMinutes(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Active sessions expire after this long without an ask.
+              </p>
+            </div>
+            <Button onClick={saveSettings} disabled={updateSettings.isPending}>
+              Save settings
+            </Button>
+          </CardContent>
+        </Card>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <Card className="col-span-1 lg:col-span-2">
             <CardHeader>
@@ -179,6 +278,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                     <TableHead>URL</TableHead>
                     <TableHead className="text-right">Load</TableHead>
                     <TableHead className="text-right">Slots</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -200,11 +300,30 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                       <TableCell className="text-right font-mono">
                         {m.activeUsers} / {m.maxSlots}
                       </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={removeMachine.isPending}
+                          onClick={() => {
+                            if (!window.confirm(`Remove ${m.name} from the pool?`)) return;
+                            removeMachine.mutate({ machineId: m.id }, {
+                              onSuccess: () => {
+                                toast({ title: "Machine removed" });
+                                invalidateAll();
+                              },
+                              onError: actionError("Failed to remove machine"),
+                            });
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </TableCell>
                     </TableRow>
                   ))}
                   {(!machineList || machineList.length === 0) && (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                         No host machines registered
                       </TableCell>
                     </TableRow>
@@ -225,6 +344,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                     <TableHead>Pos</TableHead>
                     <TableHead>Client</TableHead>
                     <TableHead>Joined</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -237,11 +357,29 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                       <TableCell className="text-muted-foreground text-xs">
                         {new Date(q.joinedAt).toLocaleTimeString()}
                       </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={leaveQueue.isPending}
+                          onClick={() =>
+                            leaveQueue.mutate({ clientId: q.clientId }, {
+                              onSuccess: () => {
+                                toast({ title: "User removed from queue" });
+                                invalidateAll();
+                              },
+                              onError: actionError("Failed to remove queued user"),
+                            })
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </TableCell>
                     </TableRow>
                   ))}
                   {(!queueData || queueData.length === 0) && (
                     <TableRow>
-                      <TableCell colSpan={3} className="text-center text-muted-foreground py-6">
+                      <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
                         Queue is empty
                       </TableCell>
                     </TableRow>
@@ -261,7 +399,9 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                   <TableRow>
                     <TableHead>Client</TableHead>
                     <TableHead>Machine</TableHead>
+                    <TableHead>Asks</TableHead>
                     <TableHead>Since</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -271,14 +411,49 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                         {s.clientId.substring(0, 8)}...
                       </TableCell>
                       <TableCell className="font-medium text-sm">{s.machineName}</TableCell>
+                      <TableCell className="font-mono text-sm">{s.askCount}/{s.maxAsks}</TableCell>
                       <TableCell className="text-muted-foreground text-xs">
                         {new Date(s.assignedAt).toLocaleTimeString()}
+                      </TableCell>
+                      <TableCell className="text-right space-x-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={kickSession.isPending}
+                          onClick={() =>
+                            kickSession.mutate({ clientId: s.clientId, data: { requeue: true } }, {
+                              onSuccess: () => {
+                                toast({ title: "Session ended and user requeued" });
+                                invalidateAll();
+                              },
+                              onError: actionError("Failed to requeue session"),
+                            })
+                          }
+                        >
+                          Requeue
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={kickSession.isPending}
+                          onClick={() =>
+                            kickSession.mutate({ clientId: s.clientId, data: { requeue: false } }, {
+                              onSuccess: () => {
+                                toast({ title: "Session kicked" });
+                                invalidateAll();
+                              },
+                              onError: actionError("Failed to kick session"),
+                            })
+                          }
+                        >
+                          Kick
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))}
                   {(!sessions || sessions.length === 0) && (
                     <TableRow>
-                      <TableCell colSpan={3} className="text-center text-muted-foreground py-6">
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
                         No active sessions
                       </TableCell>
                     </TableRow>

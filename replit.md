@@ -1,45 +1,46 @@
-# [Project name]
+# LLM Router
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A queueing reverse proxy that shares a pool of host machines running Open WebUI.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API server
+- `PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev` — run the frontend
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from `lib/api-spec/openapi.yaml`
+- Required API env: `PORT`, `ADMIN_PASSWORD`
+- Production proxy env: `SESSION_PROXY_URL_TEMPLATE`, `ROUTER_PUBLIC_ORIGIN`
+- Optional state file: `ROUTER_STATE_FILE` (default `.llm-router-state.json`)
 
 ## Stack
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- pnpm workspaces, Node.js 20+, TypeScript 5.9
+- API: Express 5 + ws
+- Frontend: React + Vite + Tailwind + React Query
+- Validation/codegen: OpenAPI + Orval + Zod
+- Persistence: small atomic JSON state file; no database server
+- Host integration: dependency-free Node host agent in `artifacts/host-agent`
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/api-server/src/lib/scheduler.ts` — FIFO assignment, session termination, idle and heartbeat sweeps
+- `artifacts/api-server/src/routes/proxy.ts` — session-subdomain proxy, ask accounting, trusted identity injection
+- `artifacts/api-server/src/lib/persistence.ts` — JSON persistence for settings and machine registrations
+- `artifacts/host-agent/host-agent.mjs` — host registration, heartbeat, CPU/memory metrics, authenticated Open WebUI proxy
+- `lib/api-spec/openapi.yaml` — source of truth for the REST contract
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
-
-## Product
-
-_Describe the high-level user-facing capabilities of this app once they exist._
-
-## User preferences
-
-_Populate as you build — explicit user instructions worth remembering across sessions._
+- Open WebUI must be proxied at the root of a hostname, so production sessions use per-client wildcard subdomains rather than path-based proxying.
+- Queue and active-session state are ephemeral; machine registrations and runtime settings are persisted as JSON.
+- One user holds one slot. A configurable number of completion POSTs are allowed before the session closes.
+- Hosts should run the host agent. Browser registration is only a development/trusted-network fallback.
+- The host agent is the trust boundary: it checks the per-machine router token and forwards trusted user identity headers to loopback Open WebUI.
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
-
-## Pointers
-
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- Run `pnpm --filter @workspace/api-spec run codegen` after editing `openapi.yaml`.
+- Do not expose Open WebUI directly to the internet when trusted-header auth is enabled; expose only the host agent.
+- Ask counting is endpoint-based, not token-based. Regenerations count as separate asks.
+- Idle time is measured from assignment or the most recent ask, not mouse/keyboard activity.

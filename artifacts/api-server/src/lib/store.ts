@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 
 export interface MachineRecord {
   id: string;
@@ -17,26 +17,42 @@ export interface MachineRecord {
 export interface QueueEntryRecord {
   clientId: string;
   joinedAt: Date;
-  activeSessions: number;
+  disconnectedAt?: Date;
 }
 
 export interface SessionRecord {
   clientId: string;
   machineId: string;
-  sessionCount: number;
+  proxyId: string;
   assignedAt: Date;
+  askCount: number;
+  activeAsks: number;
+  sessionUserId: string;
+  lastActivityAt: Date;
+  disconnectedAt?: Date;
+  closing: boolean;
+}
+
+export interface RouterSettings {
+  maxAsksPerSession: number;
+  sessionIdleTimeoutMinutes: number;
 }
 
 export const machines = new Map<string, MachineRecord>();
 export const queue: QueueEntryRecord[] = [];
 export const sessions = new Map<string, SessionRecord>();
 
+export const settings: RouterSettings = {
+  maxAsksPerSession: 5,
+  sessionIdleTimeoutMinutes: 15,
+};
+
 export function createMachineId(): string {
-  return uuidv4();
+  return randomUUID();
 }
 
 export function createClientId(): string {
-  return uuidv4();
+  return randomUUID();
 }
 
 export function getQueuePosition(clientId: string): number {

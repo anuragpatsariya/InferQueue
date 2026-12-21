@@ -2,7 +2,7 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import cors from "cors";
 import pinoHttp from "pino-http";
 import router from "./routes/index.js";
-import { handleHttpProxy } from "./routes/proxy.js";
+import { handleHttpProxy, isSessionProxyHost } from "./routes/proxy.js";
 import { logger } from "./lib/logger.js";
 import type { IncomingMessage, ServerResponse } from "http";
 
@@ -32,7 +32,7 @@ app.use(cors({ origin: "*" }));
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const url = req.url ?? "";
-  if (url.startsWith("/api/proxy/")) {
+  if (url.startsWith("/api/proxy/") || isSessionProxyHost(req.headers.host)) {
     handleHttpProxy(req as unknown as IncomingMessage, res as unknown as ServerResponse);
   } else {
     next();

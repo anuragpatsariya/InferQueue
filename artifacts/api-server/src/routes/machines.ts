@@ -1,18 +1,27 @@
+import { isIP } from "net";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   machines,
   sessions,
-  queue,
+  settings,
   createMachineId,
   machineSummary,
 } from "../lib/store.js";
-import { runScheduler } from "../lib/scheduler.js";
-import { broadcastAll, sendToClient } from "../lib/wsManager.js";
+import { runScheduler, terminateSession } from "../lib/scheduler.js";
+import { broadcastAll } from "../lib/wsManager.js";
+import { savePersistedState } from "../lib/persistence.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
 import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const REG_TOKEN = process.env["MACHINE_REG_TOKEN"];
+
+function isLoopbackHostname(hostname: string): boolean {
+  const ip = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (ip === "::1") return true;
+  if (isIP(ip) !== 4) return false;
+  return ip.startsWith("127.");
+}
 
 function validateMachineUrl(raw: string): boolean {
   let url: URL;
@@ -21,7 +30,12 @@ function validateMachineUrl(raw: string): boolean {
   } catch {
     return false;
   }
-  return url.protocol === "http:" || url.protocol === "https:";
+  if (url.protocol === "https:") return true;
+  if (url.protocol !== "http:") return false;
+  return (
+    process.env["ALLOW_INSECURE_MACHINE_HTTP"] === "true" ||
+    isLoopbackHostname(url.hostname)
+  );
 }
 
 function checkRegistrationToken(req: Request, res: Response): boolean {
@@ -32,6 +46,31 @@ function checkRegistrationToken(req: Request, res: Response): boolean {
     return false;
   }
   return true;
+}
+
+export type RemoveMachineResult = "removed" | "not_found" | "persist_failed";
+
+export function removeMachine(machineId: string): RemoveMachineResult {
+  const machine = machines.get(machineId);
+  if (!machine) return "not_found";
+
+  const remainingMachines = [...machines.values()].filter((entry) => entry.id !== machineId);
+  if (!savePersistedState(remainingMachines, settings)) return "persist_failed";
+
+  for (const [clientId, session] of [...sessions]) {
+    if (session.machineId === machineId) {
+      terminateSession(clientId, "machine_offline", {
+        requeue: true,
+        schedule: false,
+      });
+    }
+  }
+
+  machines.delete(machineId);
+  broadcastAll({ type: "machine_status_changed" });
+  broadcastAll({ type: "queue_updated" });
+  runScheduler();
+  return "removed";
 }
 
 const router: IRouter = Router();
@@ -81,12 +120,12 @@ router.post("/machines", (req, res) => {
   if (!validateMachineUrl(openWebUIUrl)) {
     res
       .status(400)
-      .json({ error: "openWebUIUrl must be a valid http or https URL" });
+      .json({ error: "openWebUIUrl must be HTTPS, or loopback HTTP unless ALLOW_INSECURE_MACHINE_HTTP=true" });
     return;
   }
 
   const id = createMachineId();
-  const token = uuidv4();
+  const token = randomUUID();
   const now = new Date();
 
   const machine = {
@@ -103,8 +142,14 @@ router.post("/machines", (req, res) => {
     token,
   };
 
+  if (!savePersistedState([...machines.values(), machine], settings)) {
+    res.status(500).json({ error: "Failed to persist machine registration" });
+    return;
+  }
+
   machines.set(id, machine);
   broadcastAll({ type: "machine_status_changed" });
+  runScheduler();
 
   res.status(201).json({
     machine: machineSummary(machine),
@@ -127,18 +172,11 @@ router.delete("/machines/:machineId", (req, res) => {
     return;
   }
 
-  for (const [clientId, session] of sessions) {
-    if (session.machineId === machineId) {
-      sessions.delete(clientId);
-      sendToClient(clientId, { type: "session_expired", reason: "machine_offline" });
-      queue.push({ clientId, joinedAt: new Date(), activeSessions: 0 });
-    }
+  const result = removeMachine(machineId);
+  if (result === "persist_failed") {
+    res.status(500).json({ error: "Failed to persist machine removal" });
+    return;
   }
-
-  machines.delete(machineId);
-  broadcastAll({ type: "machine_status_changed" });
-  broadcastAll({ type: "queue_updated" });
-  runScheduler();
   res.json({ success: true, message: "Machine deregistered" });
 });
 
@@ -157,7 +195,7 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
     return;
   }
 
-  const { token, cpuPercent, memPercent, activeUsers: reportedActiveUsers } = parsed.data;
+  const { token, cpuPercent, memPercent } = parsed.data;
   if (token !== machine.token) {
     res.status(401).json({ error: "Invalid token" });
     return;
@@ -168,9 +206,6 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
   machine.online = true;
   if (cpuPercent !== undefined) machine.cpuPercent = cpuPercent;
   if (memPercent !== undefined) machine.memPercent = memPercent;
-  if (reportedActiveUsers !== undefined) {
-    machine.activeUsers = Math.max(machine.activeUsers, reportedActiveUsers);
-  }
 
   if (!wasOnline) {
     broadcastAll({ type: "machine_status_changed" });

@@ -7,6 +7,11 @@ import {
   requireAdminAuth,
   tokenForPassword,
 } from "../middlewares/adminAuth.js";
+import { machines, settings, sessions } from "../lib/store.js";
+import { runScheduler, terminateSession } from "../lib/scheduler.js";
+import { savePersistedState } from "../lib/persistence.js";
+import { broadcastAll } from "../lib/wsManager.js";
+import { removeMachine } from "./machines.js";
 
 const router: IRouter = Router();
 
@@ -42,6 +47,76 @@ router.get("/admin/verify", requireAdminAuth, (_req, res) => {
   res.json({ ok: true });
 });
 
-// Re-export helper for tests / future use
+router.get("/admin/settings", requireAdminAuth, (_req, res) => {
+  res.json(settings);
+});
+
+router.put("/admin/settings", requireAdminAuth, (req, res) => {
+  const body = (req.body ?? {}) as {
+    maxAsksPerSession?: unknown;
+    sessionIdleTimeoutMinutes?: unknown;
+  };
+
+  const maxAsks = Number(body.maxAsksPerSession);
+  const idleMinutes = Number(body.sessionIdleTimeoutMinutes);
+
+  if (!Number.isInteger(maxAsks) || maxAsks < 1 || maxAsks > 100) {
+    res.status(400).json({ error: "maxAsksPerSession must be an integer from 1 to 100" });
+    return;
+  }
+  if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) {
+    res.status(400).json({ error: "sessionIdleTimeoutMinutes must be an integer from 1 to 1440" });
+    return;
+  }
+
+  const previousMaxAsks = settings.maxAsksPerSession;
+  const nextSettings = {
+    maxAsksPerSession: maxAsks,
+    sessionIdleTimeoutMinutes: idleMinutes,
+  };
+  if (!savePersistedState([...machines.values()], nextSettings)) {
+    res.status(500).json({ error: "Failed to persist runtime settings" });
+    return;
+  }
+
+  settings.maxAsksPerSession = maxAsks;
+  settings.sessionIdleTimeoutMinutes = idleMinutes;
+  broadcastAll({
+    type: "settings_updated",
+    maxAsks,
+    sessionIdleTimeoutMinutes: idleMinutes,
+  });
+
+  let sessionsEnded = false;
+  if (maxAsks < previousMaxAsks) {
+    for (const session of [...sessions.values()]) {
+      if (!session.closing && session.askCount >= maxAsks) {
+        if (session.activeAsks === 0) {
+          terminateSession(session.clientId, "ask_limit_reached", { schedule: false });
+          sessionsEnded = true;
+        } else {
+          session.closing = true;
+        }
+      }
+    }
+  }
+  if (sessionsEnded) runScheduler();
+
+  res.json(settings);
+});
+
+router.delete("/admin/machines/:machineId", requireAdminAuth, (req, res) => {
+  const result = removeMachine(String(req.params.machineId));
+  if (result === "not_found") {
+    res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+  if (result === "persist_failed") {
+    res.status(500).json({ error: "Failed to persist machine removal" });
+    return;
+  }
+  res.json({ success: true, message: "Machine removed" });
+});
+
 export { extractBearerToken };
 export default router;
