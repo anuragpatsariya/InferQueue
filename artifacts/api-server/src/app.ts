@@ -9,7 +9,10 @@ import type { IncomingMessage, ServerResponse } from "http";
 const app: Express = express();
 
 const trustProxy = process.env["TRUST_PROXY"];
-if (trustProxy) {
+const terminatesTls = Boolean(process.env["TLS_CERT_FILE"] || process.env["TLS_KEY_FILE"]);
+if (trustProxy && terminatesTls) {
+  logger.warn("TRUST_PROXY is ignored when the API terminates TLS directly");
+} else if (trustProxy) {
   const parsed = trustProxy === "true"
     ? true
     : trustProxy === "false"

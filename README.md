@@ -106,7 +106,7 @@ export TLS_CERT_FILE=/path/to/fullchain.pem
 export TLS_KEY_FILE=/path/to/privkey.pem
 ```
 
-`TLS_CERT_FILE` and `TLS_KEY_FILE` must be set together. The server enforces TLS 1.2 or newer. When host agents use certificates from an internal CA, set `PROXY_TLS_CA_FILE` to that CA bundle rather than disabling certificate verification.
+`TLS_CERT_FILE` and `TLS_KEY_FILE` must be set together. The server enforces TLS 1.2 or newer. Omit `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients cannot spoof rate-limiting addresses. When host agents use certificates from an internal CA, set `PROXY_TLS_CA_FILE` to that CA bundle rather than disabling certificate verification.
 
 ### Reverse proxy
 
