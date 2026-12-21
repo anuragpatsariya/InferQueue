@@ -82,6 +82,7 @@ export function runScheduler(): void {
       machineId: machine.id,
       assignedAt: now,
       askCount: 0,
+      activeAsks: 0,
       sessionUserId: randomUUID(),
       lastActivityAt: now,
       closing: false,
@@ -164,7 +165,7 @@ export function startHeartbeatTimer(): void {
 
     const idleMs = settings.sessionIdleTimeoutMinutes * 60_000;
     for (const [clientId, session] of [...sessions]) {
-      if (now - session.lastActivityAt.getTime() > idleMs) {
+      if (session.activeAsks === 0 && now - session.lastActivityAt.getTime() > idleMs) {
         terminateSession(clientId, "idle_timeout", { schedule: false });
         sessionsChanged = true;
         logger.info({ clientId }, "Session expired after idle timeout");

@@ -189,6 +189,7 @@ function registerAsk(clientId: string, session: SessionRecord): { allowed: boole
   }
 
   session.askCount += 1;
+  session.activeAsks += 1;
   session.lastActivityAt = new Date();
   const finalAsk = session.askCount >= settings.maxAsksPerSession;
   if (finalAsk) session.closing = true;
@@ -256,6 +257,13 @@ export function handleHttpProxy(
     ...(isHttps && tlsInsecure ? { rejectUnauthorized: false } : {}),
   };
 
+  let askSettled = false;
+  const settleAsk = () => {
+    if (!isAsk || askSettled) return;
+    askSettled = true;
+    session.activeAsks = Math.max(0, session.activeAsks - 1);
+  };
+
   const proxyReq = agent.request(options, (proxyRes) => {
     const responseHeaders = rewriteResponseHeaders(proxyRes.headers, targetBase, req);
     res.writeHead(proxyRes.statusCode ?? 200, responseHeaders);
@@ -265,6 +273,8 @@ export function handleHttpProxy(
       proxyRes.on("data", () => {
         session.lastActivityAt = new Date();
       });
+      proxyRes.once("end", settleAsk);
+      proxyRes.once("close", settleAsk);
     }
 
     if (isAsk && finalAsk) {
@@ -282,6 +292,7 @@ export function handleHttpProxy(
   });
 
   proxyReq.on("error", (err) => {
+    settleAsk();
     logger.error({ err, clientId, machineId: machine.id }, "HTTP proxy error");
     if (!res.headersSent) {
       writeJson(res, 502, { error: "Proxy error: " + err.message });
