@@ -22,6 +22,7 @@ export interface QueueEntryRecord {
 export interface SessionRecord {
   clientId: string;
   machineId: string;
+  proxyId: string;
   assignedAt: Date;
   askCount: number;
   activeAsks: number;

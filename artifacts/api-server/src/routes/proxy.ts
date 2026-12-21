@@ -28,9 +28,9 @@ function normalizePath(url: string): string {
 
 function proxyHostSuffix(): string | null {
   const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
-  if (!template?.includes("{clientId}")) return null;
+  if (!template?.includes("{sessionId}")) return null;
   try {
-    const sample = new URL(template.replaceAll("{clientId}", "client"));
+    const sample = new URL(template.replaceAll("{sessionId}", "client"));
     const prefix = `${sample.hostname.split(".", 1)[0]}.`;
     if (!sample.hostname.startsWith(prefix)) return null;
     return sample.hostname.slice("client".length);
@@ -40,18 +40,18 @@ function proxyHostSuffix(): string | null {
 }
 
 export function isSessionProxyHost(hostHeader: string | undefined): boolean {
-  return clientIdFromHost(hostHeader) !== null;
+  return proxyIdFromHost(hostHeader) !== null;
 }
 
-function clientIdFromHost(hostHeader: string | undefined): string | null {
+function proxyIdFromHost(hostHeader: string | undefined): string | null {
   const suffix = proxyHostSuffix();
   if (!hostHeader || !suffix) return null;
   const hostname = hostHeader.split(":", 1)[0]?.toLowerCase();
   if (!hostname.endsWith(suffix.toLowerCase())) return null;
-  const clientId = hostname.slice(0, -suffix.length);
-  if (!clientId || clientId.includes(".")) return null;
+  const proxyId = hostname.slice(0, -suffix.length);
+  if (!proxyId || proxyId.includes(".")) return null;
   try {
-    return decodeURIComponent(clientId);
+    return decodeURIComponent(proxyId);
   } catch {
     return null;
   }
@@ -60,9 +60,9 @@ function clientIdFromHost(hostHeader: string | undefined): string | null {
 function extractProxyParts(
   req: IncomingMessage,
 ): { clientId: string; rest: string; hostMode: boolean } | null {
-  const hostClientId = clientIdFromHost(req.headers.host);
-  if (hostClientId) {
-    return { clientId: hostClientId, rest: req.url ?? "/", hostMode: true };
+  const hostProxyId = proxyIdFromHost(req.headers.host);
+  if (hostProxyId) {
+    return { clientId: hostProxyId, rest: req.url ?? "/", hostMode: true };
   }
 
   const match = (req.url ?? "").match(/^\/api\/proxy\/([^/?#]+)(\/[^?#]*)?(\?.*)?$/);
@@ -77,8 +77,10 @@ interface Resolved {
   session: SessionRecord;
 }
 
-function resolveSession(clientId: string): Resolved | null {
-  const session = sessions.get(clientId);
+function resolveSession(key: string, hostMode: boolean): Resolved | null {
+  const session = hostMode
+    ? [...sessions.values()].find((candidate) => candidate.proxyId === key)
+    : sessions.get(key);
   if (!session) return null;
   const machine = machines.get(session.machineId);
   if (!machine || !machine.online) return null;
@@ -227,8 +229,8 @@ export function handleHttpProxy(
     return;
   }
 
-  const { clientId, rest } = parts;
-  const resolved = resolveSession(clientId);
+  const { clientId: proxyKey, rest } = parts;
+  const resolved = resolveSession(proxyKey, parts.hostMode);
 
   if (!resolved) {
     writeJson(res, 403, { error: "No active session or machine unavailable" });
@@ -236,6 +238,7 @@ export function handleHttpProxy(
   }
 
   const { targetBase, machine, session } = resolved;
+  const clientId = session.clientId;
   const isAsk = isAskRequest(req.method, rest);
   if (isAsk) {
     const result = registerAsk(clientId, session);
@@ -340,8 +343,8 @@ export function handleWsProxy(
     return;
   }
 
-  const { clientId, rest } = parts;
-  const resolved = resolveSession(clientId);
+  const { clientId: proxyKey, rest } = parts;
+  const resolved = resolveSession(proxyKey, parts.hostMode);
 
   if (!resolved) {
     socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -350,6 +353,7 @@ export function handleWsProxy(
   }
 
   const { targetBase, machine, session } = resolved;
+  const clientId = session.clientId;
   trackSessionSocket(clientId, socket);
   const isHttps = targetBase.protocol === "https:";
   const targetPort = targetBase.port

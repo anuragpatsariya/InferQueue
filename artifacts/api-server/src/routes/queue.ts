@@ -40,7 +40,7 @@ router.post("/queue/join", (req, res) => {
       clientId,
       position: 0,
       alreadyAssigned: true,
-      proxyUrl: buildProxyUrl(clientId),
+      proxyUrl: buildProxyUrl(clientId, existingSession.proxyId),
       askCount: existingSession.askCount,
       maxAsks: settings.maxAsksPerSession,
     });
@@ -70,7 +70,7 @@ router.post("/queue/join", (req, res) => {
       clientId,
       position: 0,
       alreadyAssigned: true,
-      proxyUrl: buildProxyUrl(clientId),
+      proxyUrl: buildProxyUrl(clientId, assignedSession.proxyId),
       askCount: assignedSession.askCount,
       maxAsks: settings.maxAsksPerSession,
     });

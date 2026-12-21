@@ -6,7 +6,7 @@ import {
   getMachineFreeSlots,
   getLeastLoadedMachine,
 } from "./store.js";
-import { createHmac } from "crypto";
+import { createHmac, randomUUID } from "crypto";
 import { sendToClient, broadcastAll, isClientConnected } from "./wsManager.js";
 import { logger } from "./logger.js";
 import { closeSessionSockets } from "./sessionSockets.js";
@@ -16,10 +16,10 @@ const HEARTBEAT_TIMEOUT_MS = 30_000;
 const HEARTBEAT_CHECK_INTERVAL_MS = 10_000;
 const QUEUE_CONNECTION_GRACE_MS = 120_000;
 
-export function buildProxyUrl(clientId: string): string {
+export function buildProxyUrl(clientId: string, proxyId: string): string {
   const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
   if (template) {
-    return template.replaceAll("{clientId}", encodeURIComponent(clientId));
+    return template.replaceAll("{sessionId}", encodeURIComponent(proxyId));
   }
   return `/api/proxy/${encodeURIComponent(clientId)}/`;
 }
@@ -88,9 +88,11 @@ export function runScheduler(): void {
     if (getMachineFreeSlots(machine) < 1) break;
 
     const now = new Date();
+    const proxyId = randomUUID();
     sessions.set(entry.clientId, {
       clientId: entry.clientId,
       machineId: machine.id,
+      proxyId,
       assignedAt: now,
       askCount: 0,
       activeAsks: 0,
@@ -105,7 +107,7 @@ export function runScheduler(): void {
 
     sendToClient(entry.clientId, {
       type: "session_assigned",
-      proxyUrl: buildProxyUrl(entry.clientId),
+      proxyUrl: buildProxyUrl(entry.clientId, proxyId),
       machineName: machine.name,
       askCount: 0,
       maxAsks: settings.maxAsksPerSession,

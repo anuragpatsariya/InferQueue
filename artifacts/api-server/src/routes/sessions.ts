@@ -16,7 +16,7 @@ router.get("/sessions", requireAdminAuth, (_req, res) => {
       lastActivityAt: s.lastActivityAt.toISOString(),
       askCount: s.askCount,
       maxAsks: settings.maxAsksPerSession,
-      proxyUrl: buildProxyUrl(s.clientId),
+      proxyUrl: buildProxyUrl(s.clientId, s.proxyId),
     };
   });
   res.json(result);

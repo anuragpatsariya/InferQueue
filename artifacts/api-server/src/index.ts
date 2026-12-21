@@ -42,7 +42,7 @@ wss.on("connection", (_ws, req) => {
       const machine = machines.get(session.machineId);
       sendToClient(clientId, {
         type: "session_assigned",
-        proxyUrl: buildProxyUrl(clientId),
+        proxyUrl: buildProxyUrl(clientId, session.proxyId),
         machineName: machine?.name ?? "Unknown",
         askCount: session.askCount,
         maxAsks: settings.maxAsksPerSession,

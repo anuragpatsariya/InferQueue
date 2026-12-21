@@ -24,7 +24,7 @@ Admin ─► router.example.com ─┘
               │
               │ session assignment
               ▼
-   <client-id>.sessions.example.com
+   <session-id>.sessions.example.com
               │
               │ authenticated reverse proxy
               ▼
@@ -34,7 +34,7 @@ Admin ─► router.example.com ─┘
        Open WebUI on 127.0.0.1
 ```
 
-Open WebUI [cannot run under a subpath](https://docs.openwebui.com/faq/): it generates root-relative `/api`, `/ws`, and asset URLs. Production deployments therefore use **session-specific subdomains** rather than `/api/proxy/:clientId/` paths. The legacy path proxy remains only as a development fallback.
+Open WebUI [cannot run under a subpath](https://docs.openwebui.com/faq/): it generates root-relative `/api`, `/ws`, and asset URLs. Production deployments therefore use **opaque session-specific subdomains** rather than `/api/proxy/:clientId/` paths, so upstream hosts never receive the reusable queue client ID in the iframe origin. The legacy path proxy remains only as a development fallback.
 
 ## Operator setup
 
@@ -70,7 +70,7 @@ Outputs:
 |---|---:|---|
 | `PORT` | yes | API/proxy listen port, such as `8080`. |
 | `ADMIN_PASSWORD` | yes | Password for `/admin`. |
-| `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{clientId}`, such as `https://{clientId}.sessions.example.com`. |
+| `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{sessionId}`, such as `https://{sessionId}.sessions.example.com`. |
 | `ROUTER_PUBLIC_ORIGIN` | production | Main UI origin, such as `https://router.example.com`; used in proxied CSP frame rules. |
 | `MACHINE_REG_TOKEN` | recommended | Shared registration secret required when hosts register. |
 | `ROUTER_STATE_FILE` | no | JSON state path. Default: `.llm-router-state.json` in the server working directory. |
@@ -86,7 +86,7 @@ cd artifacts/api-server
 export PORT=8080
 export ADMIN_PASSWORD='choose-a-strong-password'
 export MACHINE_REG_TOKEN='long-random-string'
-export SESSION_PROXY_URL_TEMPLATE='https://{clientId}.sessions.example.com'
+export SESSION_PROXY_URL_TEMPLATE='https://{sessionId}.sessions.example.com'
 export ROUTER_PUBLIC_ORIGIN='https://router.example.com'
 export ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
 export NODE_ENV=production
@@ -284,7 +284,7 @@ pnpm --filter @workspace/api-spec run codegen
 # Terminal 1
 PORT=8080 \
 ADMIN_PASSWORD=dev \
-SESSION_PROXY_URL_TEMPLATE='http://{clientId}.lvh.me:8080' \
+SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.lvh.me:8080' \
 ROUTER_PUBLIC_ORIGIN='http://localhost:5173' \
 pnpm --filter @workspace/api-server run dev
 
@@ -292,7 +292,7 @@ pnpm --filter @workspace/api-server run dev
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
 ```
 
-Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so session URLs such as `http://<client-id>.lvh.me:8080` reach the API server directly with the required wildcard host.
+Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so session URLs such as `http://<session-id>.lvh.me:8080` reach the API server directly with the required wildcard host.
 
 ## Project layout
 
