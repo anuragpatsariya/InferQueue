@@ -231,7 +231,11 @@ function startProxy(state) {
 
     headers.connection = "upgrade";
     const connect = target.isHttps
-      ? (callback) => tls.connect({ host: target.hostname, port: target.port }, callback)
+      ? (callback) => tls.connect({
+          host: target.hostname,
+          port: target.port,
+          ...(net.isIP(target.hostname) ? {} : { servername: target.hostname }),
+        }, callback)
       : (callback) => net.connect(target.port, target.hostname, callback);
 
     const upstream = connect(() => {
