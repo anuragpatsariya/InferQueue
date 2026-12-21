@@ -78,6 +78,8 @@ export default function Queue() {
             setMachineName(data.machineName ?? null);
             setPosition(null);
             setEndedReason(null);
+          } else if (data.type === "queue_removed") {
+            setPosition(null);
           } else if (data.type === "ask_update") {
             setAskCount(data.askCount ?? 0);
             setMaxAsks(data.maxAsks ?? null);

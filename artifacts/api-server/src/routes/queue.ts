@@ -95,6 +95,7 @@ router.delete("/queue/:clientId", (req, res) => {
   }
 
   queue.splice(idx, 1);
+  sendToClient(clientId, { type: "queue_removed" });
   notifyQueuePositions();
   broadcastAll({ type: "queue_updated" });
 
