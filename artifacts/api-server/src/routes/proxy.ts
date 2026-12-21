@@ -307,7 +307,7 @@ export function handleHttpProxy(
     }
   });
 
-  trackSessionRequest(clientId, proxyReq);
+  trackSessionRequest(clientId, proxyReq, res);
 
   proxyReq.on("error", (err) => {
     settleAsk();
