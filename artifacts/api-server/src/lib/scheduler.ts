@@ -6,6 +6,7 @@ import {
   getMachineFreeSlots,
   getLeastLoadedMachine,
 } from "./store.js";
+import { randomUUID } from "crypto";
 import { sendToClient, broadcastAll, isClientConnected } from "./wsManager.js";
 import { logger } from "./logger.js";
 
@@ -79,6 +80,7 @@ export function runScheduler(): void {
       machineId: machine.id,
       assignedAt: now,
       askCount: 0,
+      sessionUserId: randomUUID(),
       lastActivityAt: now,
       closing: false,
     });

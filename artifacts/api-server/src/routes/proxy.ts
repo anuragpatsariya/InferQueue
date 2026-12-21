@@ -159,28 +159,26 @@ function stripSpoofableHeaders(headers: NodeJS.Dict<string | string[]>): void {
   delete headers["x-user-name"];
 }
 
-function identityHeaders(clientId: string, machine: MachineRecord): Record<string, string> {
-  const safeId = clientId.replace(/[^a-zA-Z0-9_-]/g, "");
+function identityHeaders(sessionUserId: string, machine: MachineRecord): Record<string, string> {
   return {
     "x-machine-access-token": machine.token,
-    "x-router-client-id": clientId,
-    "x-user-email": `user-${safeId}@llm-router.local`,
-    "x-user-name": `Guest-${safeId.slice(0, 8) || "user"}`,
+    "x-user-email": `user-${sessionUserId}@llm-router.local`,
+    "x-user-name": `Guest-${sessionUserId.slice(0, 8)}`,
   };
 }
 
 function prepareHttpHeaders(
   req: IncomingMessage,
   targetBase: URL,
-  clientId: string,
   machine: MachineRecord,
+  sessionUserId: string,
 ): NodeJS.Dict<string | string[]> {
   const headers: NodeJS.Dict<string | string[]> = { ...req.headers } as NodeJS.Dict<string | string[]>;
   headers["host"] = targetBase.host;
   delete headers["origin"];
   delete headers["x-forwarded-for"];
   stripSpoofableHeaders(headers);
-  Object.assign(headers, identityHeaders(clientId, machine));
+  Object.assign(headers, identityHeaders(sessionUserId, machine));
   return headers;
 }
 
@@ -253,7 +251,7 @@ export function handleHttpProxy(
     port,
     path: rest,
     method: req.method ?? "GET",
-    headers: prepareHttpHeaders(req, targetBase, clientId, machine),
+    headers: prepareHttpHeaders(req, targetBase, machine, session.sessionUserId),
     ...(isHttps && tlsInsecure ? { rejectUnauthorized: false } : {}),
   };
 
@@ -316,7 +314,7 @@ export function handleWsProxy(
     return;
   }
 
-  const { targetBase, machine } = resolved;
+  const { targetBase, machine, session } = resolved;
   const isHttps = targetBase.protocol === "https:";
   const targetPort = targetBase.port
     ? parseInt(targetBase.port)
@@ -336,7 +334,7 @@ export function handleWsProxy(
     rewrittenHeaders["host"] = targetBase.host;
     rewrittenHeaders["origin"] = targetBase.origin;
     stripSpoofableHeaders(rewrittenHeaders);
-    Object.assign(rewrittenHeaders, identityHeaders(clientId, machine));
+    Object.assign(rewrittenHeaders, identityHeaders(session.sessionUserId, machine));
 
     const headerLines = Object.entries(rewrittenHeaders)
       .filter(([, v]) => v !== undefined)

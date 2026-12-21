@@ -24,6 +24,7 @@ export interface SessionRecord {
   machineId: string;
   assignedAt: Date;
   askCount: number;
+  sessionUserId: string;
   lastActivityAt: Date;
   closing: boolean;
 }
