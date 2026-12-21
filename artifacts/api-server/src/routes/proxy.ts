@@ -279,14 +279,19 @@ export function handleHttpProxy(
     }
   };
 
-  const proxyReq = agent.request(options, (proxyRes) => {
+  let upstreamResponse: IncomingMessage | undefined;
+  let proxyReq: http.ClientRequest | undefined;
+  res.once("close", () => {
+    if (res.writableEnded) return;
+    upstreamResponse?.destroy();
+    proxyReq?.destroy();
+  });
+
+  proxyReq = agent.request(options, (proxyRes) => {
+    upstreamResponse = proxyRes;
     const responseHeaders = rewriteResponseHeaders(proxyRes.headers, targetBase, req);
     res.writeHead(proxyRes.statusCode ?? 200, responseHeaders);
     proxyRes.pipe(res);
-
-    res.once("close", () => {
-      if (!res.writableEnded) proxyRes.destroy();
-    });
 
     if (isAsk) {
       proxyRes.on("data", () => {
@@ -300,7 +305,7 @@ export function handleHttpProxy(
   proxyReq.on("error", (err) => {
     settleAsk();
     logger.error({ err, clientId, machineId: machine.id }, "HTTP proxy error");
-    if (!res.headersSent) {
+    if (!res.headersSent && !res.destroyed) {
       writeJson(res, 502, { error: "Proxy error: " + err.message });
     }
   });
