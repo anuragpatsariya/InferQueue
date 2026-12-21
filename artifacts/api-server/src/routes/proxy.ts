@@ -178,6 +178,17 @@ function prepareHttpHeaders(
   headers["host"] = targetBase.host;
   delete headers["origin"];
   delete headers["x-forwarded-for"];
+  for (const hopByHop of [
+    "connection",
+    "proxy-connection",
+    "keep-alive",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+  ]) {
+    delete headers[hopByHop];
+  }
   stripSpoofableHeaders(headers);
   Object.assign(headers, identityHeaders(sessionUserId, machine));
   return headers;
