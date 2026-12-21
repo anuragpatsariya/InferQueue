@@ -179,6 +179,7 @@ function prepareHttpHeaders(
   headers["host"] = targetBase.host;
   delete headers["origin"];
   delete headers["x-forwarded-for"];
+  delete headers["referer"];
   for (const hopByHop of [
     "connection",
     "proxy-connection",
@@ -376,6 +377,7 @@ export function handleWsProxy(
     const rewrittenHeaders: NodeJS.Dict<string | string[]> = { ...req.headers } as NodeJS.Dict<string | string[]>;
     rewrittenHeaders["host"] = targetBase.host;
     rewrittenHeaders["origin"] = targetBase.origin;
+    delete rewrittenHeaders["referer"];
     stripSpoofableHeaders(rewrittenHeaders);
     Object.assign(rewrittenHeaders, identityHeaders(session.sessionUserId, machine));
 

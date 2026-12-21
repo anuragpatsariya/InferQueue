@@ -6,7 +6,7 @@ import {
   getMachineFreeSlots,
   getLeastLoadedMachine,
 } from "./store.js";
-import { randomUUID } from "crypto";
+import { createHmac } from "crypto";
 import { sendToClient, broadcastAll, isClientConnected } from "./wsManager.js";
 import { logger } from "./logger.js";
 import { closeSessionSockets } from "./sessionSockets.js";
@@ -22,6 +22,13 @@ export function buildProxyUrl(clientId: string): string {
     return template.replaceAll("{clientId}", encodeURIComponent(clientId));
   }
   return `/api/proxy/${encodeURIComponent(clientId)}/`;
+}
+
+function createUpstreamUserId(clientId: string, machineToken: string): string {
+  return createHmac("sha256", machineToken)
+    .update(clientId)
+    .digest("hex")
+    .slice(0, 32);
 }
 
 function notifyQueuePositions(): void {
@@ -87,7 +94,7 @@ export function runScheduler(): void {
       assignedAt: now,
       askCount: 0,
       activeAsks: 0,
-      sessionUserId: randomUUID(),
+      sessionUserId: createUpstreamUserId(entry.clientId, machine.token),
       lastActivityAt: now,
       closing: false,
     });

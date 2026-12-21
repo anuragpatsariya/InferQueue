@@ -10,7 +10,7 @@ A central router that lets a group share a pool of machines running [Open WebUI]
 - **Idle expiry** — sessions expire after a configurable number of minutes without an active ask (default 15). Disconnected waiting users are also removed after a short grace period.
 - **Host page (`/host`)** — manual host registration fallback. Production hosts should use the host agent.
 - **Control Tower (`/admin`)** — password-protected dashboard with pool, queue, session, runtime settings, kick/requeue, remove-user, and remove-machine controls.
-- **Per-user Open WebUI identity** — the router injects trusted identity headers so each queue client gets a separate Open WebUI user such as `user-<client-id>@llm-router.local`.
+- **Per-user Open WebUI identity** — the router injects trusted identity headers so each queue client gets a stable pseudonymous Open WebUI user on a given host without exposing the reusable router client ID to that host.
 - **Host agent** — reports real CPU/memory, heartbeats independently of a browser tab, and prevents direct public access from bypassing the router.
 - **Lightweight persistence** — machine registrations and admin settings survive restart in a small JSON state file. Queue entries and active sessions are intentionally ephemeral.
 - **Live updates** — queue position, machine status, and session events stream over WebSocket.
