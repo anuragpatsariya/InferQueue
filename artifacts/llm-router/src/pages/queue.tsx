@@ -67,7 +67,14 @@ export default function Queue() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data as string) as WsEvent;
-          if (data.type === "queue_position" && data.position !== undefined) {
+          if (data.type === "state_reset") {
+            setPosition(null);
+            setProxyUrl(null);
+            setAskCount(0);
+            setMaxAsks(null);
+            setMachineName(null);
+            setEndedReason(null);
+          } else if (data.type === "queue_position" && data.position !== undefined) {
             setPosition(data.position);
             setProxyUrl(null);
             setEndedReason(null);

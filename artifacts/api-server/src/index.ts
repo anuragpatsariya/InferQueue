@@ -57,6 +57,8 @@ wss.on("connection", (_ws, req) => {
         position: queueIdx + 1,
         total: queue.length,
       });
+    } else {
+      sendToClient(clientId, { type: "state_reset" });
     }
   } catch {
     // State resynchronization is best-effort; the primary connection handler remains authoritative.
