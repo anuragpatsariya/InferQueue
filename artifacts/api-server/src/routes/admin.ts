@@ -10,6 +10,7 @@ import {
 import { machines, settings, sessions } from "../lib/store.js";
 import { runScheduler, terminateSession } from "../lib/scheduler.js";
 import { savePersistedState } from "../lib/persistence.js";
+import { broadcastAll } from "../lib/wsManager.js";
 import { removeMachine } from "./machines.js";
 
 const router: IRouter = Router();
@@ -80,6 +81,11 @@ router.put("/admin/settings", requireAdminAuth, (req, res) => {
 
   settings.maxAsksPerSession = maxAsks;
   settings.sessionIdleTimeoutMinutes = idleMinutes;
+  broadcastAll({
+    type: "settings_updated",
+    maxAsks,
+    sessionIdleTimeoutMinutes: idleMinutes,
+  });
 
   let sessionsEnded = false;
   if (maxAsks < previousMaxAsks) {

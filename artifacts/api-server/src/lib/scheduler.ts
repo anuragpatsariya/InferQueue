@@ -60,7 +60,11 @@ export function terminateSession(
   }
 
   if (options.notify !== false) {
-    sendToClient(clientId, { type: "session_expired", reason });
+    sendToClient(clientId, {
+      type: "session_expired",
+      reason,
+      maxAsks: settings.maxAsksPerSession,
+    });
   }
 
   if (options.requeue && !queue.some((entry) => entry.clientId === clientId)) {

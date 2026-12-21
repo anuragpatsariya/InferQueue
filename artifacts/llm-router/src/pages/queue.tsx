@@ -90,7 +90,10 @@ export default function Queue() {
           } else if (data.type === "ask_update") {
             setAskCount(data.askCount ?? 0);
             setMaxAsks(data.maxAsks ?? null);
+          } else if (data.type === "settings_updated") {
+            setMaxAsks(data.maxAsks ?? null);
           } else if (data.type === "session_expired") {
+            if (data.maxAsks !== undefined) setMaxAsks(data.maxAsks);
             if (data.reason === "ask_limit_reached") {
               setEndedReason(data.reason);
             } else {
