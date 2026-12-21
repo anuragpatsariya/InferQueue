@@ -180,6 +180,20 @@ function prepareHeaders(req, state) {
   return headers;
 }
 
+function rewriteResponseHeaders(headers) {
+  const rewritten = { ...headers };
+  if (typeof rewritten.location === "string") {
+    try {
+      const location = new URL(rewritten.location, openWebUIUrl);
+      if (location.origin === openWebUIUrl.origin) {
+        rewritten.location = `${location.pathname}${location.search}${location.hash}`;
+      }
+    } catch {
+    }
+  }
+  return rewritten;
+}
+
 function writeJson(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
@@ -219,7 +233,7 @@ function startProxy(state) {
       },
       (proxyRes) => {
         upstreamResponse = proxyRes;
-        res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+        res.writeHead(proxyRes.statusCode ?? 502, rewriteResponseHeaders(proxyRes.headers));
         proxyRes.pipe(res);
         proxyRes.once("close", () => {
           if (!proxyRes.complete && !res.destroyed) res.destroy();
