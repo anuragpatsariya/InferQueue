@@ -68,10 +68,13 @@ wss.on("connection", (_ws, req) => {
 });
 
 setOnClientDisconnect((clientId) => {
+  const disconnectedAt = new Date();
   const entry = queue.find((candidate) => candidate.clientId === clientId);
-  if (entry) {
-    entry.disconnectedAt = new Date();
-    logger.info({ clientId }, "Queued client disconnected; starting reconnection grace period");
+  const session = sessions.get(clientId);
+  if (entry) entry.disconnectedAt = disconnectedAt;
+  if (session) session.disconnectedAt = disconnectedAt;
+  if (entry || session) {
+    logger.info({ clientId }, "Client disconnected; starting reconnection grace period");
   }
 });
 

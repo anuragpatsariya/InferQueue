@@ -7,7 +7,7 @@ A central router that lets a group share a pool of machines running [Open WebUI]
 - **Queue page (`/`)** — users join a FIFO queue and are routed when capacity opens.
 - **One slot per user** — every assigned user gets one Open WebUI session.
 - **Configurable ask limit** — each session allows a configurable number of completion requests (default 5). Regenerations count as asks. The final response is allowed to finish, then the session closes.
-- **Idle expiry** — sessions expire after a configurable number of minutes without an active ask (default 15). Disconnected waiting users are also removed after a short grace period.
+- **Idle and disconnect expiry** — connected sessions expire after a configurable number of minutes without an active ask (default 15). Disconnected users get a short reconnection grace period before their queue entry or session is released.
 - **Host page (`/host`)** — manual host registration fallback. Production hosts should use the host agent.
 - **Control Tower (`/admin`)** — password-protected dashboard with pool, queue, session, runtime settings, kick/requeue, remove-user, and remove-machine controls.
 - **Per-user Open WebUI identity** — the router injects trusted identity headers so each queue client gets a stable pseudonymous Open WebUI user on a given host without exposing the reusable router client ID to that host.
@@ -246,7 +246,7 @@ To retire a machine, stop the agent and remove the machine in `/admin`; it other
 1. Open the router URL.
 2. Click **Join Queue**.
 3. When assigned, use Open WebUI normally.
-4. A session ends when the user clicks **Done**, reaches the ask limit, is idle too long, is kicked, or the machine goes offline.
+4. A session ends when the user clicks **Done**, reaches the ask limit, is idle too long, remains disconnected past the reconnection grace period, is kicked, or the machine goes offline.
 5. Click **Done & Requeue** to release the current slot and enter the queue again.
 
 Ask counting is endpoint-based: POSTs to Open WebUI completion endpoints such as `/api/chat/completions`, `/api/v1/messages`, and Ollama/OpenAI-compatible completion routes each consume one ask.
