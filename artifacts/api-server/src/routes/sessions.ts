@@ -1,7 +1,6 @@
 import { Router, type IRouter } from "express";
-import { sessions, machines, queue } from "../lib/store.js";
-import { runScheduler, buildProxyUrl } from "../lib/scheduler.js";
-import { sendToClient, broadcastAll } from "../lib/wsManager.js";
+import { sessions, machines, settings } from "../lib/store.js";
+import { terminateSession, buildProxyUrl } from "../lib/scheduler.js";
 import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
 const router: IRouter = Router();
@@ -13,8 +12,10 @@ router.get("/sessions", requireAdminAuth, (_req, res) => {
       clientId: s.clientId,
       machineId: s.machineId,
       machineName: machine?.name ?? "Unknown",
-      sessionCount: s.sessionCount,
       assignedAt: s.assignedAt.toISOString(),
+      lastActivityAt: s.lastActivityAt.toISOString(),
+      askCount: s.askCount,
+      maxAsks: settings.maxAsksPerSession,
       proxyUrl: buildProxyUrl(s.clientId),
     };
   });
@@ -26,49 +27,34 @@ router.post("/sessions/:clientId/release", (req, res) => {
   const body = req.body as { wantsMore?: boolean };
   const wantsMore = body?.wantsMore === true;
 
-  const session = sessions.get(clientId);
-
-  if (!session) {
+  if (!sessions.has(clientId)) {
     res.status(404).json({ error: "No active session for this client" });
     return;
   }
 
-  const machine = machines.get(session.machineId);
-  session.sessionCount = Math.max(0, session.sessionCount - 1);
-  if (machine && machine.activeUsers > 0) {
-    machine.activeUsers--;
-  }
+  terminateSession(clientId, "all_released", { requeue: wantsMore });
 
-  let requeued = false;
-  let message = "Session released";
+  res.json({
+    requeued: wantsMore,
+    message: wantsMore
+      ? "Session released. You have been re-added to the queue."
+      : "Session released.",
+  });
+});
 
-  if (session.sessionCount <= 0) {
-    sessions.delete(clientId);
+router.post("/sessions/:clientId/kick", requireAdminAuth, (req, res) => {
+  const { clientId } = req.params;
+  const body = (req.body ?? {}) as { requeue?: boolean };
+  const requeue = body.requeue === true;
 
-    if (wantsMore) {
-      queue.push({ clientId, joinedAt: new Date(), activeSessions: 0 });
-      requeued = true;
-      message = "Session released. You have been re-added to the queue.";
-      sendToClient(clientId, {
-        type: "queue_position",
-        position: queue.length,
-        total: queue.length,
-      });
-      broadcastAll({ type: "queue_updated" });
-    } else {
-      message = "All sessions released.";
-      sendToClient(clientId, { type: "session_expired", reason: "all_released" });
-    }
-    runScheduler();
-  } else {
-    message = `Session released. ${session.sessionCount} chat(s) still active.`;
-    runScheduler();
+  if (!terminateSession(String(clientId), "admin_kicked", { requeue })) {
+    res.status(404).json({ error: "No active session for this client" });
+    return;
   }
 
   res.json({
-    sessionCount: session.sessionCount,
-    requeued,
-    message,
+    success: true,
+    message: requeue ? "Session ended and client requeued" : "Session ended",
   });
 });
 

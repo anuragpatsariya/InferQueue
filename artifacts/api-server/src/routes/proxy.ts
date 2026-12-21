@@ -3,22 +3,76 @@ import net from "net";
 import tls from "tls";
 import https from "https";
 import http from "http";
-import { sessions, machines } from "../lib/store.js";
+import { sessions, machines, settings, type MachineRecord, type SessionRecord } from "../lib/store.js";
+import { sendToClient } from "../lib/wsManager.js";
+import { terminateSession } from "../lib/scheduler.js";
 import { logger } from "../lib/logger.js";
 import type { Socket } from "net";
 
+const ASK_PATHS = new Set([
+  "/api/chat/completions",
+  "/api/v1/chat/completions",
+  "/api/v1/messages",
+  "/openai/chat/completions",
+  "/openai/v1/chat/completions",
+  "/ollama/api/chat",
+  "/ollama/api/generate",
+]);
+
+function normalizePath(url: string): string {
+  const path = url.split("?", 1)[0] ?? "/";
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+function proxyHostSuffix(): string | null {
+  const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
+  if (!template?.includes("{clientId}")) return null;
+  try {
+    const sample = new URL(template.replaceAll("{clientId}", "client"));
+    const prefix = `${sample.hostname.split(".", 1)[0]}.`;
+    if (!sample.hostname.startsWith(prefix)) return null;
+    return sample.hostname.slice("client".length);
+  } catch {
+    return null;
+  }
+}
+
+export function isSessionProxyHost(hostHeader: string | undefined): boolean {
+  return clientIdFromHost(hostHeader) !== null;
+}
+
+function clientIdFromHost(hostHeader: string | undefined): string | null {
+  const suffix = proxyHostSuffix();
+  if (!hostHeader || !suffix) return null;
+  const hostname = hostHeader.split(":", 1)[0]?.toLowerCase();
+  if (!hostname.endsWith(suffix.toLowerCase())) return null;
+  const clientId = hostname.slice(0, -suffix.length);
+  if (!clientId || clientId.includes(".")) return null;
+  try {
+    return decodeURIComponent(clientId);
+  } catch {
+    return null;
+  }
+}
+
 function extractProxyParts(
-  url: string,
-): { clientId: string; rest: string } | null {
-  const match = url.match(/^\/api\/proxy\/([^/?#]+)(\/[^?#]*)?(\?.*)?$/);
+  req: IncomingMessage,
+): { clientId: string; rest: string; hostMode: boolean } | null {
+  const hostClientId = clientIdFromHost(req.headers.host);
+  if (hostClientId) {
+    return { clientId: hostClientId, rest: req.url ?? "/", hostMode: true };
+  }
+
+  const match = (req.url ?? "").match(/^\/api\/proxy\/([^/?#]+)(\/[^?#]*)?(\?.*)?$/);
   if (!match) return null;
   const rest = (match[2] ?? "/") + (match[3] ?? "");
-  return { clientId: decodeURIComponent(match[1]), rest };
+  return { clientId: decodeURIComponent(match[1]), rest, hostMode: false };
 }
 
 interface Resolved {
   targetBase: URL;
-  machineId: string;
+  machine: MachineRecord;
+  session: SessionRecord;
 }
 
 function resolveSession(clientId: string): Resolved | null {
@@ -32,18 +86,131 @@ function resolveSession(clientId: string): Resolved | null {
   } catch {
     return null;
   }
-  return { targetBase: target, machineId: machine.id };
+  return { targetBase: target, machine, session };
+}
+
+function writeJson(res: ServerResponse, status: number, body: object): void {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+function isAskRequest(method: string | undefined, rest: string): boolean {
+  return method === "POST" && ASK_PATHS.has(normalizePath(rest));
+}
+
+function publicOrigin(req: IncomingMessage): string {
+  const protoHeader = req.headers["x-forwarded-proto"];
+  const proto = typeof protoHeader === "string" ? protoHeader.split(",", 1)[0].trim() : "http";
+  return `${proto}://${req.headers.host ?? "localhost"}`;
+}
+
+function rewriteSetCookie(value: string | string[]): string | string[] {
+  const rewrite = (cookie: string) => cookie.replace(/;\s*domain=[^;]*/gi, "");
+  return Array.isArray(value) ? value.map(rewrite) : rewrite(value);
+}
+
+function rewriteLocation(
+  value: string,
+  targetBase: URL,
+  req: IncomingMessage,
+): string {
+  try {
+    const location = new URL(value, targetBase);
+    if (location.origin !== targetBase.origin) return value;
+    return `${publicOrigin(req)}${location.pathname}${location.search}${location.hash}`;
+  } catch {
+    return value;
+  }
+}
+
+function rewriteResponseHeaders(
+  headers: http.IncomingHttpHeaders,
+  targetBase: URL,
+  req: IncomingMessage,
+): http.OutgoingHttpHeaders {
+  const rewritten: http.OutgoingHttpHeaders = { ...headers };
+
+  if (rewritten["set-cookie"]) {
+    rewritten["set-cookie"] = rewriteSetCookie(rewritten["set-cookie"] as string | string[]);
+  }
+
+  if (rewritten.location && typeof rewritten.location === "string") {
+    rewritten.location = rewriteLocation(rewritten.location, targetBase, req);
+  }
+
+  delete rewritten["x-frame-options"];
+
+  const csp = rewritten["content-security-policy"];
+  if (typeof csp === "string") {
+    const parentOrigin = process.env["ROUTER_PUBLIC_ORIGIN"] ?? "*";
+    const frameDirective = `frame-ancestors 'self' ${parentOrigin}`;
+    rewritten["content-security-policy"] = /(?:^|;)\s*frame-ancestors\s/i.test(csp)
+      ? csp.replace(/(?:^|;)\s*frame-ancestors\s+[^;]+/i, `; ${frameDirective}`)
+      : `${csp}; ${frameDirective}`;
+  }
+
+  return rewritten;
+}
+
+function stripSpoofableHeaders(headers: NodeJS.Dict<string | string[]>): void {
+  delete headers["x-machine-access-token"];
+  delete headers["x-router-client-id"];
+  delete headers["x-user-email"];
+  delete headers["x-user-name"];
+}
+
+function identityHeaders(clientId: string, machine: MachineRecord): Record<string, string> {
+  const safeId = clientId.replace(/[^a-zA-Z0-9_-]/g, "");
+  return {
+    "x-machine-access-token": machine.token,
+    "x-router-client-id": clientId,
+    "x-user-email": `user-${safeId}@llm-router.local`,
+    "x-user-name": `Guest-${safeId.slice(0, 8) || "user"}`,
+  };
+}
+
+function prepareHttpHeaders(
+  req: IncomingMessage,
+  targetBase: URL,
+  clientId: string,
+  machine: MachineRecord,
+): NodeJS.Dict<string | string[]> {
+  const headers: NodeJS.Dict<string | string[]> = { ...req.headers } as NodeJS.Dict<string | string[]>;
+  headers["host"] = targetBase.host;
+  delete headers["origin"];
+  delete headers["x-forwarded-for"];
+  stripSpoofableHeaders(headers);
+  Object.assign(headers, identityHeaders(clientId, machine));
+  return headers;
+}
+
+function registerAsk(clientId: string, session: SessionRecord): { allowed: boolean; finalAsk: boolean } {
+  if (session.closing || session.askCount >= settings.maxAsksPerSession) {
+    return { allowed: false, finalAsk: false };
+  }
+
+  session.askCount += 1;
+  session.lastActivityAt = new Date();
+  const finalAsk = session.askCount >= settings.maxAsksPerSession;
+  if (finalAsk) session.closing = true;
+
+  sendToClient(clientId, {
+    type: "ask_update",
+    askCount: session.askCount,
+    maxAsks: settings.maxAsksPerSession,
+  });
+
+  return { allowed: true, finalAsk };
 }
 
 export function handleHttpProxy(
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
-  const parts = extractProxyParts(req.url ?? "");
+  const parts = extractProxyParts(req);
 
   if (!parts) {
-    res.writeHead(400, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Bad proxy URL" }));
+    writeJson(res, 400, { error: "Bad proxy URL" });
     return;
   }
 
@@ -51,14 +218,27 @@ export function handleHttpProxy(
   const resolved = resolveSession(clientId);
 
   if (!resolved) {
-    res.writeHead(403, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({ error: "No active session or machine unavailable" }),
-    );
+    writeJson(res, 403, { error: "No active session or machine unavailable" });
     return;
   }
 
-  const { targetBase, machineId } = resolved;
+  const { targetBase, machine, session } = resolved;
+  const isAsk = isAskRequest(req.method, rest);
+  let finalAsk = false;
+
+  if (isAsk) {
+    const result = registerAsk(clientId, session);
+    if (!result.allowed) {
+      writeJson(res, 429, {
+        error: `Ask limit reached. Join the queue again for a new session.`,
+        askCount: session.askCount,
+        maxAsks: settings.maxAsksPerSession,
+      });
+      return;
+    }
+    finalAsk = result.finalAsk;
+  }
+
   const isHttps = targetBase.protocol === "https:";
   const agent = isHttps ? https : http;
   const port = targetBase.port
@@ -67,30 +247,43 @@ export function handleHttpProxy(
       ? 443
       : 80;
 
-  const headers = { ...req.headers };
-  headers["host"] = targetBase.host;
-  delete headers["origin"];
-  delete headers["x-forwarded-for"];
-
+  const tlsInsecure = process.env["PROXY_TLS_INSECURE"] === "true";
   const options = {
     hostname: targetBase.hostname,
     port,
     path: rest,
     method: req.method ?? "GET",
-    headers,
+    headers: prepareHttpHeaders(req, targetBase, clientId, machine),
+    ...(isHttps && tlsInsecure ? { rejectUnauthorized: false } : {}),
   };
 
   const proxyReq = agent.request(options, (proxyRes) => {
-    const responseHeaders = { ...proxyRes.headers };
+    const responseHeaders = rewriteResponseHeaders(proxyRes.headers, targetBase, req);
     res.writeHead(proxyRes.statusCode ?? 200, responseHeaders);
     proxyRes.pipe(res);
+
+    if (isAsk) {
+      proxyRes.on("data", () => {
+        session.lastActivityAt = new Date();
+      });
+    }
+
+    if (isAsk && finalAsk) {
+      let ended = false;
+      const endSession = () => {
+        if (ended) return;
+        ended = true;
+        terminateSession(clientId, "ask_limit_reached");
+      };
+      proxyRes.on("end", endSession);
+      proxyRes.on("close", endSession);
+    }
   });
 
   proxyReq.on("error", (err) => {
-    logger.error({ err, clientId, machineId }, "HTTP proxy error");
+    logger.error({ err, clientId, machineId: machine.id }, "HTTP proxy error");
     if (!res.headersSent) {
-      res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Proxy error: " + err.message }));
+      writeJson(res, 502, { error: "Proxy error: " + err.message });
     }
   });
 
@@ -106,7 +299,7 @@ export function handleWsProxy(
   socket: Socket,
   head: Buffer,
 ): void {
-  const parts = extractProxyParts(req.url ?? "");
+  const parts = extractProxyParts(req);
 
   if (!parts) {
     socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
@@ -123,7 +316,7 @@ export function handleWsProxy(
     return;
   }
 
-  const { targetBase, machineId } = resolved;
+  const { targetBase, machine } = resolved;
   const isHttps = targetBase.protocol === "https:";
   const targetPort = targetBase.port
     ? parseInt(targetBase.port)
@@ -139,7 +332,12 @@ export function handleWsProxy(
         net.connect(port, host, cb);
 
   const upstream = connectFn(targetPort, targetBase.hostname, () => {
-    const rewrittenHeaders = { ...req.headers, host: targetBase.host };
+    const rewrittenHeaders: NodeJS.Dict<string | string[]> = { ...req.headers } as NodeJS.Dict<string | string[]>;
+    rewrittenHeaders["host"] = targetBase.host;
+    rewrittenHeaders["origin"] = targetBase.origin;
+    stripSpoofableHeaders(rewrittenHeaders);
+    Object.assign(rewrittenHeaders, identityHeaders(clientId, machine));
+
     const headerLines = Object.entries(rewrittenHeaders)
       .filter(([, v]) => v !== undefined)
       .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : (v ?? "")}`)
@@ -154,7 +352,7 @@ export function handleWsProxy(
   });
 
   upstream.on("error", (err) => {
-    logger.error({ err, clientId, machineId }, "WS proxy connect error");
+    logger.error({ err, clientId, machineId: machine.id }, "WS proxy connect error");
     socket.destroy();
   });
   socket.on("error", () => (upstream as unknown as Socket).destroy());

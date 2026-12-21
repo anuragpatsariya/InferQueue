@@ -7,6 +7,9 @@ import {
   requireAdminAuth,
   tokenForPassword,
 } from "../middlewares/adminAuth.js";
+import { settings } from "../lib/store.js";
+import { savePersistedState } from "../lib/persistence.js";
+import { removeMachine } from "./machines.js";
 
 const router: IRouter = Router();
 
@@ -42,6 +45,41 @@ router.get("/admin/verify", requireAdminAuth, (_req, res) => {
   res.json({ ok: true });
 });
 
-// Re-export helper for tests / future use
+router.get("/admin/settings", requireAdminAuth, (_req, res) => {
+  res.json(settings);
+});
+
+router.put("/admin/settings", requireAdminAuth, (req, res) => {
+  const body = (req.body ?? {}) as {
+    maxAsksPerSession?: unknown;
+    sessionIdleTimeoutMinutes?: unknown;
+  };
+
+  const maxAsks = Number(body.maxAsksPerSession);
+  const idleMinutes = Number(body.sessionIdleTimeoutMinutes);
+
+  if (!Number.isInteger(maxAsks) || maxAsks < 1 || maxAsks > 100) {
+    res.status(400).json({ error: "maxAsksPerSession must be an integer from 1 to 100" });
+    return;
+  }
+  if (!Number.isInteger(idleMinutes) || idleMinutes < 1 || idleMinutes > 1440) {
+    res.status(400).json({ error: "sessionIdleTimeoutMinutes must be an integer from 1 to 1440" });
+    return;
+  }
+
+  settings.maxAsksPerSession = maxAsks;
+  settings.sessionIdleTimeoutMinutes = idleMinutes;
+  savePersistedState();
+  res.json(settings);
+});
+
+router.delete("/admin/machines/:machineId", requireAdminAuth, (req, res) => {
+  if (!removeMachine(String(req.params.machineId))) {
+    res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+  res.json({ success: true, message: "Machine removed" });
+});
+
 export { extractBearerToken };
 export default router;

@@ -18,12 +18,19 @@ export default function Host() {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("http://");
   const [slots, setSlots] = useState(2);
+  const [registrationToken, setRegistrationToken] = useState("");
   const [registeredMachine, setRegisteredMachine] = useState<{
     id: string;
     token: string;
   } | null>(null);
 
-  const registerMutation = useRegisterMachine();
+  const registerMutation = useRegisterMachine({
+    request: {
+      headers: registrationToken
+        ? { "X-Registration-Token": registrationToken }
+        : {},
+    },
+  });
   const deregisterMutation = useDeregisterMachine();
   const heartbeatMutation = useMachineHeartbeat();
   const { toast } = useToast();
@@ -130,10 +137,22 @@ export default function Host() {
                 <Terminal className="h-5 w-5" /> Register Host Machine
               </CardTitle>
               <CardDescription>
-                Add your local Open WebUI instance to the router pool.
+                Add your local Open WebUI instance to the router pool. For production, use the host agent so the router receives real CPU/memory metrics and authenticated trusted-header access; browser registration is a manual fallback and must remain open.
               </CardDescription>
             </CardHeader>
             <CardContent>
+              <div className="mb-4 rounded-md border bg-muted/40 p-3 text-xs space-y-2">
+                <div className="font-medium">Recommended production setup</div>
+                <p className="text-muted-foreground">
+                  Run the dependency-free host agent on the machine and point your tunnel at the agent port. The agent reports real CPU/memory and keeps the machine registered without this browser tab.
+                </p>
+                <code className="block overflow-x-auto rounded bg-background p-2">
+                  ROUTER_URL=&lt;router-url&gt; PUBLIC_URL=&lt;tunnel-url&gt; node host-agent.mjs
+                </code>
+                <p className="text-muted-foreground">
+                  The manual form below is a development/trusted-network fallback.
+                </p>
+              </div>
               <form onSubmit={handleRegister} className="space-y-4">
                 <div className="space-y-2">
                   <Label>Machine Name</Label>
@@ -162,6 +181,15 @@ export default function Host() {
                     value={slots}
                     onChange={(e) => setSlots(Number(e.target.value))}
                     required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Registration Token</Label>
+                  <Input
+                    type="password"
+                    value={registrationToken}
+                    onChange={(e) => setRegistrationToken(e.target.value)}
+                    placeholder="Required if the operator enabled MACHINE_REG_TOKEN"
                   />
                 </div>
                 <Button

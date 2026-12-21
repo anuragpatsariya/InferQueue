@@ -1,14 +1,14 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import {
   machines,
   sessions,
-  queue,
   createMachineId,
   machineSummary,
 } from "../lib/store.js";
-import { runScheduler } from "../lib/scheduler.js";
-import { broadcastAll, sendToClient } from "../lib/wsManager.js";
+import { runScheduler, terminateSession } from "../lib/scheduler.js";
+import { broadcastAll } from "../lib/wsManager.js";
+import { savePersistedState } from "../lib/persistence.js";
 import { RegisterMachineBody, MachineHeartbeatBody } from "@workspace/api-zod";
 import { requireAdminAuth } from "../middlewares/adminAuth.js";
 
@@ -31,6 +31,27 @@ function checkRegistrationToken(req: Request, res: Response): boolean {
     res.status(401).json({ error: "Invalid or missing registration token" });
     return false;
   }
+  return true;
+}
+
+export function removeMachine(machineId: string): boolean {
+  const machine = machines.get(machineId);
+  if (!machine) return false;
+
+  for (const [clientId, session] of [...sessions]) {
+    if (session.machineId === machineId) {
+      terminateSession(clientId, "machine_offline", {
+        requeue: true,
+        schedule: false,
+      });
+    }
+  }
+
+  machines.delete(machineId);
+  savePersistedState();
+  broadcastAll({ type: "machine_status_changed" });
+  broadcastAll({ type: "queue_updated" });
+  runScheduler();
   return true;
 }
 
@@ -86,7 +107,7 @@ router.post("/machines", (req, res) => {
   }
 
   const id = createMachineId();
-  const token = uuidv4();
+  const token = randomUUID();
   const now = new Date();
 
   const machine = {
@@ -104,6 +125,7 @@ router.post("/machines", (req, res) => {
   };
 
   machines.set(id, machine);
+  savePersistedState();
   broadcastAll({ type: "machine_status_changed" });
 
   res.status(201).json({
@@ -127,18 +149,7 @@ router.delete("/machines/:machineId", (req, res) => {
     return;
   }
 
-  for (const [clientId, session] of sessions) {
-    if (session.machineId === machineId) {
-      sessions.delete(clientId);
-      sendToClient(clientId, { type: "session_expired", reason: "machine_offline" });
-      queue.push({ clientId, joinedAt: new Date(), activeSessions: 0 });
-    }
-  }
-
-  machines.delete(machineId);
-  broadcastAll({ type: "machine_status_changed" });
-  broadcastAll({ type: "queue_updated" });
-  runScheduler();
+  removeMachine(machineId);
   res.json({ success: true, message: "Machine deregistered" });
 });
 
@@ -157,7 +168,7 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
     return;
   }
 
-  const { token, cpuPercent, memPercent, activeUsers: reportedActiveUsers } = parsed.data;
+  const { token, cpuPercent, memPercent } = parsed.data;
   if (token !== machine.token) {
     res.status(401).json({ error: "Invalid token" });
     return;
@@ -168,9 +179,6 @@ router.post("/machines/:machineId/heartbeat", (req, res) => {
   machine.online = true;
   if (cpuPercent !== undefined) machine.cpuPercent = cpuPercent;
   if (memPercent !== undefined) machine.memPercent = memPercent;
-  if (reportedActiveUsers !== undefined) {
-    machine.activeUsers = Math.max(machine.activeUsers, reportedActiveUsers);
-  }
 
   if (!wasOnline) {
     broadcastAll({ type: "machine_status_changed" });

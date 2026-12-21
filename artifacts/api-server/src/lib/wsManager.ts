@@ -27,6 +27,15 @@ export function registerWs(clientId: string, ws: WebSocket): void {
   });
 }
 
+export function isClientConnected(clientId: string): boolean {
+  const sockets = clientSockets.get(clientId);
+  if (!sockets) return false;
+  for (const ws of sockets) {
+    if (ws.readyState === ws.OPEN) return true;
+  }
+  return false;
+}
+
 export function sendToClient(clientId: string, event: object): void {
   const sockets = clientSockets.get(clientId);
   if (!sockets) return;
