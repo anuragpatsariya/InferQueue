@@ -272,7 +272,9 @@ export function handleHttpProxy(
       const endSession = () => {
         if (ended) return;
         ended = true;
-        terminateSession(clientId, "ask_limit_reached");
+        if (sessions.get(clientId) === session) {
+          terminateSession(clientId, "ask_limit_reached");
+        }
       };
       proxyRes.on("end", endSession);
       proxyRes.on("close", endSession);
