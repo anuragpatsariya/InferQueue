@@ -7,7 +7,7 @@ import {
   requireAdminAuth,
   tokenForPassword,
 } from "../middlewares/adminAuth.js";
-import { settings, sessions } from "../lib/store.js";
+import { machines, settings, sessions } from "../lib/store.js";
 import { runScheduler, terminateSession } from "../lib/scheduler.js";
 import { savePersistedState } from "../lib/persistence.js";
 import { removeMachine } from "./machines.js";
@@ -69,9 +69,17 @@ router.put("/admin/settings", requireAdminAuth, (req, res) => {
   }
 
   const previousMaxAsks = settings.maxAsksPerSession;
+  const nextSettings = {
+    maxAsksPerSession: maxAsks,
+    sessionIdleTimeoutMinutes: idleMinutes,
+  };
+  if (!savePersistedState([...machines.values()], nextSettings)) {
+    res.status(500).json({ error: "Failed to persist runtime settings" });
+    return;
+  }
+
   settings.maxAsksPerSession = maxAsks;
   settings.sessionIdleTimeoutMinutes = idleMinutes;
-  savePersistedState();
 
   let sessionsEnded = false;
   if (maxAsks < previousMaxAsks) {
@@ -88,8 +96,13 @@ router.put("/admin/settings", requireAdminAuth, (req, res) => {
 });
 
 router.delete("/admin/machines/:machineId", requireAdminAuth, (req, res) => {
-  if (!removeMachine(String(req.params.machineId))) {
+  const result = removeMachine(String(req.params.machineId));
+  if (result === "not_found") {
     res.status(404).json({ error: "Machine not found" });
+    return;
+  }
+  if (result === "persist_failed") {
+    res.status(500).json({ error: "Failed to persist machine removal" });
     return;
   }
   res.json({ success: true, message: "Machine removed" });

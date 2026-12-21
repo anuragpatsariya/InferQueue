@@ -52,11 +52,14 @@ export function loadPersistedState(): void {
   }
 }
 
-export function savePersistedState(): void {
+export function savePersistedState(
+  nextMachines: MachineRecord[] = [...machines.values()],
+  nextSettings: RouterSettings = settings,
+): boolean {
   const file = stateFile();
   const persisted: PersistedState = {
-    settings,
-    machines: [...machines.values()].map((machine) => ({
+    settings: nextSettings,
+    machines: nextMachines.map((machine) => ({
       ...machine,
       activeUsers: 0,
       online: false,
@@ -71,7 +74,9 @@ export function savePersistedState(): void {
     fs.writeFileSync(tmp, JSON.stringify(persisted, null, 2), { mode: 0o600 });
     fs.chmodSync(tmp, 0o600);
     fs.renameSync(tmp, file);
+    return true;
   } catch (err) {
     logger.error({ err, file }, "Failed to persist router state");
+    return false;
   }
 }

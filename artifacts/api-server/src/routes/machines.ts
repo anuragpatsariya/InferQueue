@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import {
   machines,
   sessions,
+  settings,
   createMachineId,
   machineSummary,
 } from "../lib/store.js";
@@ -50,9 +51,14 @@ function checkRegistrationToken(req: Request, res: Response): boolean {
   return true;
 }
 
-export function removeMachine(machineId: string): boolean {
+export type RemoveMachineResult = "removed" | "not_found" | "persist_failed";
+
+export function removeMachine(machineId: string): RemoveMachineResult {
   const machine = machines.get(machineId);
-  if (!machine) return false;
+  if (!machine) return "not_found";
+
+  const remainingMachines = [...machines.values()].filter((entry) => entry.id !== machineId);
+  if (!savePersistedState(remainingMachines, settings)) return "persist_failed";
 
   for (const [clientId, session] of [...sessions]) {
     if (session.machineId === machineId) {
@@ -64,11 +70,10 @@ export function removeMachine(machineId: string): boolean {
   }
 
   machines.delete(machineId);
-  savePersistedState();
   broadcastAll({ type: "machine_status_changed" });
   broadcastAll({ type: "queue_updated" });
   runScheduler();
-  return true;
+  return "removed";
 }
 
 const router: IRouter = Router();
@@ -140,8 +145,12 @@ router.post("/machines", (req, res) => {
     token,
   };
 
+  if (!savePersistedState([...machines.values(), machine], settings)) {
+    res.status(500).json({ error: "Failed to persist machine registration" });
+    return;
+  }
+
   machines.set(id, machine);
-  savePersistedState();
   broadcastAll({ type: "machine_status_changed" });
   runScheduler();
 
@@ -166,7 +175,11 @@ router.delete("/machines/:machineId", (req, res) => {
     return;
   }
 
-  removeMachine(machineId);
+  const result = removeMachine(machineId);
+  if (result === "persist_failed") {
+    res.status(500).json({ error: "Failed to persist machine removal" });
+    return;
+  }
   res.json({ success: true, message: "Machine deregistered" });
 });
 
