@@ -17,6 +17,7 @@ export interface MachineRecord {
 export interface QueueEntryRecord {
   clientId: string;
   joinedAt: Date;
+  disconnectedAt?: Date;
 }
 
 export interface SessionRecord {

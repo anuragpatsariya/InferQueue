@@ -1,6 +1,6 @@
 import app from "./app.js";
 import { logger } from "./lib/logger.js";
-import { createWss, setOnClientDisconnect, sendToClient, broadcastAll } from "./lib/wsManager.js";
+import { createWss, setOnClientDisconnect, sendToClient } from "./lib/wsManager.js";
 import { startHeartbeatTimer, buildProxyUrl } from "./lib/scheduler.js";
 import { queue, sessions, machines, settings } from "./lib/store.js";
 import { handleWsProxy, isSessionProxyHost } from "./routes/proxy.js";
@@ -52,6 +52,7 @@ wss.on("connection", (_ws, req) => {
 
     const queueIdx = queue.findIndex((entry) => entry.clientId === clientId);
     if (queueIdx !== -1) {
+      delete queue[queueIdx].disconnectedAt;
       sendToClient(clientId, {
         type: "queue_position",
         position: queueIdx + 1,
@@ -66,18 +67,10 @@ wss.on("connection", (_ws, req) => {
 });
 
 setOnClientDisconnect((clientId) => {
-  const idx = queue.findIndex((e) => e.clientId === clientId);
-  if (idx !== -1) {
-    queue.splice(idx, 1);
-    queue.forEach((entry, i) => {
-      sendToClient(entry.clientId, {
-        type: "queue_position",
-        position: i + 1,
-        total: queue.length,
-      });
-    });
-    broadcastAll({ type: "queue_updated" });
-    logger.info({ clientId }, "Client disconnected — removed from queue");
+  const entry = queue.find((candidate) => candidate.clientId === clientId);
+  if (entry) {
+    entry.disconnectedAt = new Date();
+    logger.info({ clientId }, "Queued client disconnected; starting reconnection grace period");
   }
 });
 

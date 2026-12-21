@@ -141,10 +141,13 @@ export function startHeartbeatTimer(): void {
 
     for (let i = queue.length - 1; i >= 0; i--) {
       const entry = queue[i];
-      if (
-        !isClientConnected(entry.clientId) &&
-        now - entry.joinedAt.getTime() > QUEUE_CONNECTION_GRACE_MS
-      ) {
+      if (isClientConnected(entry.clientId)) {
+        delete entry.disconnectedAt;
+        continue;
+      }
+
+      const disconnectedAt = entry.disconnectedAt ?? entry.joinedAt;
+      if (now - disconnectedAt.getTime() > QUEUE_CONNECTION_GRACE_MS) {
         queue.splice(i, 1);
         queueChanged = true;
         logger.info({ clientId: entry.clientId }, "Disconnected client removed from queue");
