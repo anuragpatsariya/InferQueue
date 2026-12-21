@@ -273,6 +273,10 @@ export function handleHttpProxy(
     res.writeHead(proxyRes.statusCode ?? 200, responseHeaders);
     proxyRes.pipe(res);
 
+    res.once("close", () => {
+      if (!res.writableEnded) proxyRes.destroy();
+    });
+
     if (isAsk) {
       proxyRes.on("data", () => {
         session.lastActivityAt = new Date();
