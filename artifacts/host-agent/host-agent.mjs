@@ -248,6 +248,7 @@ function startProxy(state) {
     }
 
     headers.connection = "upgrade";
+    headers.upgrade = req.headers.upgrade ?? "websocket";
     const connect = target.isHttps
       ? (callback) => tls.connect({
           host: target.hostname,
