@@ -56,7 +56,11 @@ function proxyIdFromHost(hostHeader: string | undefined): string | null {
   const hostname = hostHeader.split(":", 1)[0]?.toLowerCase();
   if (!hostname.endsWith(suffix.toLowerCase())) return null;
   const proxyId = hostname.slice(0, -suffix.length);
-  if (!proxyId || proxyId.includes(".")) return null;
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(proxyId)
+  ) {
+    return null;
+  }
   try {
     return decodeURIComponent(proxyId);
   } catch {
