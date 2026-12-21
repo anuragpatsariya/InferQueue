@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { isIP } from "net";
 import { machines, settings, type MachineRecord, type RouterSettings } from "./store.js";
 import { logger } from "./logger.js";
 
@@ -21,6 +22,22 @@ function validNumber(value: unknown, min: number, max: number): value is number 
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const ip = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (ip === "::1") return true;
+  if (isIP(ip) !== 4) return false;
+  return ip.startsWith("127.");
+}
+
+function isPlaintextNonLoopbackUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" && !isLoopbackHostname(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function loadPersistedState(): void {
   const file = stateFile();
   if (!fs.existsSync(file)) return;
@@ -37,6 +54,13 @@ export function loadPersistedState(): void {
 
     for (const machine of parsed.machines ?? []) {
       if (!machine.id || !machine.name || !machine.openWebUIUrl || !machine.token) continue;
+      if (process.env["NODE_ENV"] === "production" && isPlaintextNonLoopbackUrl(machine.openWebUIUrl)) {
+        logger.warn(
+          { machineId: machine.id },
+          "Skipping persisted plaintext HTTP machine in production",
+        );
+        continue;
+      }
       machines.set(machine.id, {
         ...machine,
         activeUsers: 0,
