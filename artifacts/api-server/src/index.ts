@@ -39,6 +39,7 @@ wss.on("connection", (_ws, req) => {
 
     const session = sessions.get(clientId);
     if (session) {
+      delete session.disconnectedAt;
       const machine = machines.get(session.machineId);
       sendToClient(clientId, {
         type: "session_assigned",

@@ -29,6 +29,7 @@ export interface SessionRecord {
   activeAsks: number;
   sessionUserId: string;
   lastActivityAt: Date;
+  disconnectedAt?: Date;
   closing: boolean;
 }
 

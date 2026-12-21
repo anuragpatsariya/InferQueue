@@ -104,6 +104,7 @@ export function runScheduler(): void {
       activeAsks: 0,
       sessionUserId: createUpstreamUserId(entry.clientId, machine.token),
       lastActivityAt: now,
+      ...(entry.disconnectedAt ? { disconnectedAt: entry.disconnectedAt } : {}),
       closing: false,
     });
     machine.activeUsers += 1;
@@ -187,6 +188,18 @@ export function startHeartbeatTimer(): void {
 
     const idleMs = settings.sessionIdleTimeoutMinutes * 60_000;
     for (const [clientId, session] of [...sessions]) {
+      if (isClientConnected(clientId)) {
+        delete session.disconnectedAt;
+      } else if (
+        session.disconnectedAt &&
+        now - session.disconnectedAt.getTime() > QUEUE_CONNECTION_GRACE_MS
+      ) {
+        terminateSession(clientId, "disconnect_timeout", { schedule: false });
+        sessionsChanged = true;
+        logger.info({ clientId }, "Session expired after client disconnection grace period");
+        continue;
+      }
+
       if (session.activeAsks === 0 && now - session.lastActivityAt.getTime() > idleMs) {
         terminateSession(clientId, "idle_timeout", { schedule: false });
         sessionsChanged = true;
