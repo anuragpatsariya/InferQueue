@@ -7,7 +7,8 @@ import {
   requireAdminAuth,
   tokenForPassword,
 } from "../middlewares/adminAuth.js";
-import { settings } from "../lib/store.js";
+import { settings, sessions } from "../lib/store.js";
+import { runScheduler, terminateSession } from "../lib/scheduler.js";
 import { savePersistedState } from "../lib/persistence.js";
 import { removeMachine } from "./machines.js";
 
@@ -67,9 +68,22 @@ router.put("/admin/settings", requireAdminAuth, (req, res) => {
     return;
   }
 
+  const previousMaxAsks = settings.maxAsksPerSession;
   settings.maxAsksPerSession = maxAsks;
   settings.sessionIdleTimeoutMinutes = idleMinutes;
   savePersistedState();
+
+  let sessionsEnded = false;
+  if (maxAsks < previousMaxAsks) {
+    for (const session of [...sessions.values()]) {
+      if (!session.closing && session.askCount >= maxAsks) {
+        terminateSession(session.clientId, "ask_limit_reached", { schedule: false });
+        sessionsEnded = true;
+      }
+    }
+  }
+  if (sessionsEnded) runScheduler();
+
   res.json(settings);
 });
 
