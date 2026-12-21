@@ -7,6 +7,7 @@ import { sessions, machines, settings, type MachineRecord, type SessionRecord } 
 import { sendToClient } from "../lib/wsManager.js";
 import { terminateSession } from "../lib/scheduler.js";
 import { trackSessionSocket } from "../lib/sessionSockets.js";
+import { trackSessionRequest } from "../lib/sessionRequests.js";
 import { logger } from "../lib/logger.js";
 import type { Socket } from "net";
 
@@ -293,6 +294,10 @@ export function handleHttpProxy(
     res.writeHead(proxyRes.statusCode ?? 200, responseHeaders);
     proxyRes.pipe(res);
 
+    proxyRes.once("close", () => {
+      if (!proxyRes.complete && !res.destroyed) res.destroy();
+    });
+
     if (isAsk) {
       proxyRes.on("data", () => {
         session.lastActivityAt = new Date();
@@ -302,11 +307,15 @@ export function handleHttpProxy(
     }
   });
 
+  trackSessionRequest(clientId, proxyReq);
+
   proxyReq.on("error", (err) => {
     settleAsk();
     logger.error({ err, clientId, machineId: machine.id }, "HTTP proxy error");
     if (!res.headersSent && !res.destroyed) {
       writeJson(res, 502, { error: "Proxy error: " + err.message });
+    } else if (!res.destroyed) {
+      res.destroy();
     }
   });
 

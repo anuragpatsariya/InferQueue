@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import { sendToClient, broadcastAll, isClientConnected } from "./wsManager.js";
 import { logger } from "./logger.js";
 import { closeSessionSockets } from "./sessionSockets.js";
+import { closeSessionRequests } from "./sessionRequests.js";
 
 const HEARTBEAT_TIMEOUT_MS = 30_000;
 const HEARTBEAT_CHECK_INTERVAL_MS = 10_000;
@@ -45,6 +46,9 @@ export function terminateSession(
   if (machine && machine.activeUsers > 0) machine.activeUsers -= 1;
   sessions.delete(clientId);
   closeSessionSockets(clientId);
+  if (reason === "all_released" || reason === "admin_kicked" || reason === "machine_offline") {
+    closeSessionRequests(clientId);
+  }
 
   if (options.notify !== false) {
     sendToClient(clientId, { type: "session_expired", reason });

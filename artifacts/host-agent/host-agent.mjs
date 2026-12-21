@@ -221,6 +221,9 @@ function startProxy(state) {
         upstreamResponse = proxyRes;
         res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
         proxyRes.pipe(res);
+        proxyRes.once("close", () => {
+          if (!proxyRes.complete && !res.destroyed) res.destroy();
+        });
       },
     );
 
