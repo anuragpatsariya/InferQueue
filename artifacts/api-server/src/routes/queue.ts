@@ -29,7 +29,7 @@ router.post("/queue/join", (req, res) => {
   const body = req.body as { clientId?: string };
   const clientId = body?.clientId ?? createClientId();
 
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(clientId)) {
+  if (typeof clientId !== "string" || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(clientId)) {
     res.status(400).json({ error: "clientId must be a lowercase hostname-safe identifier" });
     return;
   }
