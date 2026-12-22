@@ -1,7 +1,10 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes } from "crypto";
 import type { Request, Response, NextFunction } from "express";
 
 const TOKEN_SCOPE = "admin-token-v1";
+const ADMIN_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+const adminTokenExpiry = new Map<string, number>();
 
 function adminPassword(): string {
   return process.env["ADMIN_PASSWORD"] ?? "";
@@ -19,14 +22,35 @@ export function expectedAdminToken(): string {
   return tokenForPassword(adminPassword());
 }
 
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function pruneExpiredTokens(now: number): void {
+  for (const [hash, expiresAt] of adminTokenExpiry) {
+    if (expiresAt <= now) adminTokenExpiry.delete(hash);
+  }
+}
+
+export function createAdminToken(): string {
+  const now = Date.now();
+  pruneExpiredTokens(now);
+  const token = randomBytes(32).toString("base64url");
+  adminTokenExpiry.set(hashToken(token), now + ADMIN_TOKEN_TTL_MS);
+  return token;
+}
+
 export function verifyAdminToken(token: string | undefined): boolean {
   if (!isAdminConfigured()) return false;
   if (!token) return false;
-  const expected = expectedAdminToken();
-  const provided = Buffer.from(token);
-  const exp = Buffer.from(expected);
-  if (provided.length !== exp.length) return false;
-  return timingSafeEqual(provided, exp);
+  const now = Date.now();
+  const expiresAt = adminTokenExpiry.get(hashToken(token));
+  if (!expiresAt) return false;
+  if (expiresAt <= now) {
+    adminTokenExpiry.delete(hashToken(token));
+    return false;
+  }
+  return true;
 }
 
 export function extractBearerToken(req: Request): string | undefined {

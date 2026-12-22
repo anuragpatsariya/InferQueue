@@ -17,6 +17,8 @@ const {
   LISTEN_HOST = "0.0.0.0",
   LISTEN_PORT = "3100",
   STATE_FILE = path.resolve(process.cwd(), ".llm-host-agent-state.json"),
+  TLS_CERT_FILE,
+  TLS_KEY_FILE,
 } = process.env;
 
 for (const [name, value] of Object.entries({ ROUTER_URL, PUBLIC_URL })) {
@@ -30,6 +32,29 @@ const routerUrl = ROUTER_URL.replace(/\/+$/, "");
 const publicUrl = new URL(PUBLIC_URL).toString();
 const openWebUIUrl = new URL(OPEN_WEBUI_URL);
 const maxSlots = Math.max(1, Number.parseInt(MAX_SLOTS, 10) || 1);
+
+function loadTlsOptions() {
+  if (!TLS_CERT_FILE && !TLS_KEY_FILE) return null;
+  if (!TLS_CERT_FILE || !TLS_KEY_FILE) {
+    throw new Error("TLS_CERT_FILE and TLS_KEY_FILE must be configured together");
+  }
+  if (new URL(PUBLIC_URL).protocol !== "https:") {
+    throw new Error("PUBLIC_URL must use https when the host agent terminates TLS");
+  }
+  return {
+    cert: fs.readFileSync(TLS_CERT_FILE),
+    key: fs.readFileSync(TLS_KEY_FILE),
+    minVersion: "TLSv1.2",
+  };
+}
+
+const agentTlsOptions = loadTlsOptions();
+
+function createAgentServer(handler) {
+  return agentTlsOptions
+    ? https.createServer(agentTlsOptions, handler)
+    : http.createServer(handler);
+}
 
 function log(message, extra = {}) {
   console.log(JSON.stringify({ time: new Date().toISOString(), message, ...extra }));
@@ -68,10 +93,21 @@ async function registerMachine() {
   }
 
   const data = await response.json();
-  const state = { machineId: data.machine.id, machineToken: data.token };
+  const state = { machineId: data.machine.id, machineToken: data.token, publicUrl };
   saveState(state);
   log("machine registered", { machineId: state.machineId });
   return state;
+}
+
+async function deregisterMachine(state) {
+  const response = await fetch(`${routerUrl}/api/machines/${encodeURIComponent(state.machineId)}`, {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: state.machineToken }),
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`deregistration failed: HTTP ${response.status} ${await response.text()}`);
+  }
 }
 
 let cpuSample = null;
@@ -120,6 +156,11 @@ async function restoreOrRegister() {
     const existing = loadState();
     try {
       if (existing?.machineId && existing?.machineToken) {
+        if (existing.publicUrl !== publicUrl) {
+          log("public URL changed; re-registering machine", { machineId: existing.machineId });
+          await deregisterMachine(existing);
+          return await registerMachine();
+        }
         const heartbeat = await sendHeartbeat(existing);
         if (heartbeat.ok) {
           log("restored machine registration", { machineId: existing.machineId });
@@ -203,7 +244,7 @@ function startProxy(state) {
   const target = targetOptions();
   const transport = target.isHttps ? https : http;
 
-  const server = http.createServer((req, res) => {
+  const requestHandler = (req, res) => {
     if (!authorized(req, state)) {
       writeJson(res, 403, { error: "router machine token required" });
       return;
@@ -248,7 +289,9 @@ function startProxy(state) {
     });
 
     req.pipe(proxyReq, { end: true });
-  });
+  };
+
+  const server = createAgentServer(requestHandler);
 
   server.on("upgrade", (req, socket, head) => {
     if (!authorized(req, state)) {
@@ -296,6 +339,7 @@ function startProxy(state) {
       listen: `${LISTEN_HOST}:${LISTEN_PORT}`,
       openWebUI: openWebUIUrl.toString(),
       publicUrl,
+      tls: Boolean(agentTlsOptions),
     });
   });
 }
