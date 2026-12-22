@@ -334,7 +334,6 @@ artifacts/
   api-server/        Express API, scheduler, WebSocket, reverse proxy
   host-agent/        Dependency-free machine agent and secure upstream proxy
   llm-router/        React frontend (queue, host, admin pages)
-  mockup-sandbox/    Component preview server (design-time only)
 lib/
   api-spec/          OpenAPI source + Orval config
   api-client-react/  Generated React Query hooks
