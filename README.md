@@ -1,4 +1,4 @@
-# LLM Router
+# InferQueue
 
 LLM Router is a queueing reverse proxy for sharing a pool of privately hosted AI chat machines. It lets several people use a limited number of Open WebUI/Ollama machines fairly: users join one queue, receive a temporary isolated session when capacity is available, and rejoin the queue after their session ends.
 
