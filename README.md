@@ -1,118 +1,229 @@
 # LLM Router
 
-A central router that lets a group share a pool of machines running [Open WebUI](https://github.com/open-webui/open-webui). Users join one FIFO queue, receive a temporary isolated chat session, and are automatically requeued or disconnected when their session ends. Host owners contribute machines through a lightweight host agent.
+LLM Router is a queueing reverse proxy for sharing a pool of privately hosted AI chat machines. It lets several people use a limited number of Open WebUI/Ollama machines fairly: users join one queue, receive a temporary isolated session when capacity is available, and rejoin the queue after their session ends.
+
+End users only need a browser URL. They do **not** install Ollama, Open WebUI, Node.js, or any other software.
 
 ## What it does
 
-- **Queue page (`/`)** — users join a FIFO queue and are routed when capacity opens.
-- **One slot per user** — every assigned user gets one Open WebUI session.
-- **Configurable ask limit** — each session allows a configurable number of completion requests (default 5). Regenerations count as asks. The final response is allowed to finish, then the session closes.
-- **Idle and disconnect expiry** — connected sessions expire after a configurable number of minutes without an active ask (default 15). Disconnected users get a short reconnection grace period before their queue entry or session is released.
-- **Host page (`/host`)** — manual host registration fallback. Production hosts should use the host agent.
-- **Control Tower (`/admin`)** — password-protected dashboard with pool, queue, session, runtime settings, kick/requeue, remove-user, and remove-machine controls.
-- **Per-user Open WebUI identity** — the router injects trusted identity headers so each queue client gets a stable pseudonymous Open WebUI user on a given host without exposing the reusable router client ID to that host.
-- **Host agent** — reports real CPU/memory, heartbeats independently of a browser tab, and prevents direct public access from bypassing the router.
-- **Lightweight persistence** — machine registrations and admin settings survive restart in a small JSON state file. Queue entries and active sessions are intentionally ephemeral.
-- **Live updates** — queue position, machine status, and session events stream over WebSocket.
+- **Fair FIFO queue** — users wait in order and are assigned to the least-loaded available machine.
+- **One slot per user** — each user can hold only one machine slot at a time.
+- **Configurable ask limit** — an admin can choose how many completion requests each session allows (default: 5). The final answer is allowed to finish before the session closes.
+- **Automatic cleanup** — sessions expire after idle time, disconnection, ask-limit exhaustion, admin action, or machine failure.
+- **Multiple AI hosts** — each contributed computer runs Open WebUI/Ollama plus a lightweight host agent and can advertise one or more slots.
+- **Multiple clients** — any number of users can open the same router URL from phones or computers; the router queues them fairly.
+- **Admin console** — operators can inspect machines, sessions, queue depth, CPU/memory, and change runtime limits without restarting.
+- **Secure host boundary** — host agents authenticate router traffic and prevent users from connecting directly to the model host.
+- **Lightweight persistence** — machine registrations and settings survive router restart; queue entries and active sessions are intentionally temporary.
 
-## Architecture
+## Who needs to install what?
+
+| Role | What they install | Purpose |
+|---|---|---|
+| Router operator | Node.js, pnpm, this repository, reverse proxy such as nginx | Runs the central queue, admin console, and session proxy. No GPU is required. |
+| AI host owner | Ollama, Open WebUI, Docker or equivalent runtime, Node.js, `host-agent.mjs` | Contributes one computer's model capacity to the shared pool. |
+| End user/client | Nothing | Opens the router URL in a modern browser and joins the queue. |
+| Admin | Nothing beyond browser access | Opens `/admin` on the router URL and enters the admin password. |
+
+## How the pieces connect
 
 ```
-Users ─► router.example.com ─┐
-                             │  queue/admin/host UI + API
-Admin ─► router.example.com ─┘
-              │
-              │ session assignment
-              ▼
-   <session-id>.sessions.example.com
-              │
-              │ authenticated reverse proxy
-              ▼
-       host agent on host machine
-              │
-              ▼
-       Open WebUI on 127.0.0.1
+Many users' browsers ─► https://router.example.com ─► central LLM Router
+                                                        │
+                                                        │ assigns sessions
+                                                        ▼
+                                      https://<session-id>.sessions.example.com
+                                                        │
+                                                        │ authenticated proxy traffic
+                        ┌───────────────────────────────┼───────────────────────────────┐
+                        ▼                               ▼                               ▼
+                host agent on machine 1         host agent on machine 2         host agent on machine N
+                        │                               │                               │
+                        ▼                               ▼                               ▼
+                Open WebUI + Ollama             Open WebUI + Ollama             Open WebUI + Ollama
 ```
 
-Open WebUI [cannot run under a subpath](https://docs.openwebui.com/faq/): it generates root-relative `/api`, `/ws`, and asset URLs. Production deployments therefore use **opaque session-specific subdomains** rather than `/api/proxy/:clientId/` paths, so upstream hosts never receive the reusable queue client ID in the iframe origin. The legacy path proxy remains only as a development fallback.
+The router does not run the AI models itself. Model inference happens on the host machines. Open WebUI is the application layer that knows how to talk to Ollama; the host agent safely exposes Open WebUI to the router without exposing it directly to users.
 
-## Operator setup
+Open WebUI [cannot run correctly under a subpath](https://docs.openwebui.com/faq/) because it uses root-relative `/api`, `/ws`, and asset URLs. Production deployments therefore use opaque session-specific subdomains such as `https://<session-id>.sessions.example.com`.
 
-### Requirements
+## System requirements
 
-- Node.js 20+
-- pnpm 9+
-- One primary hostname, such as `router.example.com`
-- One wildcard hostname, such as `*.sessions.example.com`
-- TLS for both hostnames (normally a wildcard certificate)
-- No external database
+### Router machine
 
-### Build
+- Linux, macOS, or another system supported by Node.js
+- Node.js 20 or newer
+- pnpm 9 or newer
+- A public or private hostname for the main UI, such as `router.example.com`
+- A wildcard hostname for sessions, such as `*.sessions.example.com`
+- TLS certificates for both names in production
+- A reverse proxy such as nginx, unless the API terminates TLS directly
+- No GPU and no external database
+
+The router is lightweight; model memory and compute requirements belong to the AI host machines.
+
+### Each AI host machine
+
+- A computer capable of running the models you want to share
+- Ollama installed and working
+- Open WebUI installed or run through Docker
+- Docker if using the documented Open WebUI container example
+- Node.js 20 or newer for the host agent
+- Network connectivity from the router to the host agent's public URL
+- Enough free memory/VRAM for the models and the number of slots you advertise
+
+### Clients
+
+- A modern browser with JavaScript enabled
+- No installation, GPU, account creation, or local model setup
+
+## Download and install the application
+
+On the machine that will run the central router:
 
 ```bash
-git clone <this-repo> llm-router
-cd llm-router
-pnpm install
-pnpm --filter @workspace/api-spec run codegen
-pnpm --filter @workspace/api-server run build
-PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run build
+git clone https://github.com/anuragpatsariya/llm-orchestrator.git
+cd llm-orchestrator
 ```
 
-Outputs:
+Install Node.js 20+ if it is not already installed, then install pnpm:
 
-- `artifacts/api-server/dist/index.mjs` — API, scheduler, WebSocket, and reverse proxy
-- `artifacts/llm-router/dist/public/` — static frontend
-- `artifacts/host-agent/host-agent.mjs` — dependency-free host agent
+```bash
+npm install --global pnpm
+```
 
-### API environment variables
+Install dependencies and build the application:
+
+```bash
+pnpm install
+pnpm --filter @workspace/api-spec run codegen
+pnpm run build
+```
+
+Important build outputs:
+
+- `artifacts/api-server/dist/index.mjs` — API server, scheduler, WebSocket server, and reverse proxy
+- `artifacts/llm-router/dist/public/` — static browser frontend
+- `artifacts/host-agent/host-agent.mjs` — dependency-free agent copied to AI host machines
+
+## Production router setup
+
+### 1. Create DNS names
+
+Create DNS records pointing to the router machine or its reverse proxy:
+
+```text
+router.example.com          → router server IP
+*.sessions.example.com      → router server IP
+```
+
+The wildcard record is required because every active session receives a unique hostname. Production TLS normally requires a wildcard certificate for `*.sessions.example.com` plus a certificate for the main router name. Certificate authorities usually require DNS validation for wildcard certificates.
+
+### 2. Choose secrets
+
+Generate strong values; do not reuse these examples:
+
+```bash
+openssl rand -hex 32   # use for MACHINE_REG_TOKEN
+openssl rand -hex 32   # use for ADMIN_PASSWORD or choose a strong password manager value
+```
+
+Every AI host owner needs the same `MACHINE_REG_TOKEN` once, during host registration. The per-machine token shown after registration is different and must be saved by the host owner if using manual registration.
+
+### 3. Configure the API server
+
+Create an environment file such as `/etc/llm-router.env`:
+
+```bash
+PORT=8080
+NODE_ENV=production
+ADMIN_PASSWORD='replace-with-a-strong-password'
+MACHINE_REG_TOKEN='replace-with-a-long-random-token'
+SESSION_PROXY_URL_TEMPLATE='https://{sessionId}.sessions.example.com'
+ROUTER_PUBLIC_ORIGIN='https://router.example.com'
+ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
+TRUST_PROXY=1
+```
+
+`ROUTER_PUBLIC_ORIGIN` must exactly match the browser origin users open, including `https://` and without a trailing slash.
+
+When `NODE_ENV=production`, the server refuses to start if required security configuration is missing or if insecure HTTP machine registration/upstream certificate bypasses are enabled.
+
+#### API environment variables
 
 | Variable | Required | Description |
 |---|---:|---|
-| `PORT` | yes | API/proxy listen port, such as `8080`. |
+| `PORT` | yes | API/proxy listen port, usually `8080`. |
 | `ADMIN_PASSWORD` | yes | Password for `/admin`. |
+| `MACHINE_REG_TOKEN` | production | Shared secret required when hosts register. |
 | `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{sessionId}`, such as `https://{sessionId}.sessions.example.com`. |
-| `ROUTER_PUBLIC_ORIGIN` | production | Main UI origin, such as `https://router.example.com`; used in proxied CSP frame rules. |
-| `MACHINE_REG_TOKEN` | production | Shared registration secret required when hosts register. |
+| `ROUTER_PUBLIC_ORIGIN` | production | Main UI origin, such as `https://router.example.com`. |
 | `ROUTER_STATE_FILE` | no | JSON state path. Default: `.llm-router-state.json` in the server working directory. |
-| `TLS_CERT_FILE` / `TLS_KEY_FILE` | direct TLS | PEM certificate/key when the API terminates TLS itself. Omit both when a reverse proxy terminates TLS. |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | direct TLS | PEM certificate/key when the API terminates TLS itself. Omit both when nginx terminates TLS. |
 | `PROXY_TLS_CA_FILE` | private CA | PEM CA bundle used to trust HTTPS host agents signed by an internal/private CA. |
-| `TRUST_PROXY` | behind proxy | Express trust-proxy value, normally `1` when the documented reverse proxy is the only entrypoint. Needed for accurate client-IP admin rate limiting. |
-| `PROXY_TLS_INSECURE` | no | Development-only escape hatch for upstream HTTPS endpoints with self-signed certificates. Prefer `PROXY_TLS_CA_FILE`; forbidden when `NODE_ENV=production`. |
-| `ALLOW_INSECURE_MACHINE_HTTP` | no | Development/trusted-network escape hatch for non-loopback HTTP machine URLs. HTTPS is required otherwise; forbidden when `NODE_ENV=production`. |
+| `TRUST_PROXY` | behind proxy | Express trust-proxy value, normally `1` when nginx is the only public entrypoint. |
+| `PROXY_TLS_INSECURE` | no | Development-only escape hatch for self-signed upstream HTTPS. Forbidden in production. |
+| `ALLOW_INSECURE_MACHINE_HTTP` | no | Development/trusted-network escape hatch for non-loopback HTTP machine URLs. Forbidden in production. |
 | `LOG_LEVEL` | no | `debug`, `info`, `warn`, or `error`. |
-| `NODE_ENV` | no | Use `production` for structured production logs. |
 
-When `NODE_ENV=production`, the API refuses to start unless admin auth, machine registration auth, HTTPS session/public origins, and the wildcard session template are configured; insecure HTTP machine registration and disabled upstream certificate verification are rejected.
-
-Example:
+If the API terminates TLS directly instead of using nginx, also configure:
 
 ```bash
-cd artifacts/api-server
-export PORT=8080
-export ADMIN_PASSWORD='choose-a-strong-password'
-export MACHINE_REG_TOKEN='long-random-string'
-export SESSION_PROXY_URL_TEMPLATE='https://{sessionId}.sessions.example.com'
-export ROUTER_PUBLIC_ORIGIN='https://router.example.com'
-export ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
-export TRUST_PROXY=1
-export NODE_ENV=production
+TLS_CERT_FILE=/path/to/fullchain.pem
+TLS_KEY_FILE=/path/to/privkey.pem
+```
+
+Do not set `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients cannot spoof rate-limiting addresses.
+
+### 4. Start the API server
+
+```bash
+cd /path/to/llm-orchestrator/artifacts/api-server
+set -a
+. /etc/llm-router.env
+set +a
 node --enable-source-maps dist/index.mjs
 ```
 
-The example above assumes the reverse proxy terminates TLS. If the API should terminate TLS directly instead, also set:
+For a Linux service, create `/etc/systemd/system/llm-router.service`:
 
-```bash
-export TLS_CERT_FILE=/path/to/fullchain.pem
-export TLS_KEY_FILE=/path/to/privkey.pem
+```ini
+[Unit]
+Description=LLM Router API server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/llm-router/artifacts/api-server
+EnvironmentFile=/etc/llm-router.env
+ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
+Restart=on-failure
+RestartSec=5
+User=llm-router
+
+[Install]
+WantedBy=multi-user.target
 ```
 
-`TLS_CERT_FILE` and `TLS_KEY_FILE` must be set together. The server enforces TLS 1.2 or newer. Omit `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients cannot spoof rate-limiting addresses. When host agents use certificates from an internal CA, set `PROXY_TLS_CA_FILE` to that CA bundle rather than disabling certificate verification.
+Then enable it:
 
-### Reverse proxy
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now llm-router
+```
 
-The primary hostname serves the static frontend and `/api/*`. The wildcard session hostname forwards everything to the API server while preserving the original `Host` header.
+### 5. Publish the browser frontend
 
-Nginx example:
+Copy the static build output to the web server machine:
+
+```bash
+sudo mkdir -p /var/www/llm-router
+sudo cp -r artifacts/llm-router/dist/public/* /var/www/llm-router/
+```
+
+### 6. Configure nginx
+
+The primary hostname serves the static frontend and `/api/*`. The wildcard session hostname forwards everything to the API while preserving the unique session hostname.
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -164,7 +275,6 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
-        # Preserve the client-specific subdomain; the router uses it to resolve the session.
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -177,45 +287,32 @@ server {
 }
 ```
 
-DNS must resolve every `*.sessions.example.com` name to this proxy. TLS normally requires a wildcard certificate.
+Any reverse proxy can be used if it supports HTTP long-lived streaming and WebSocket upgrades, preserves the `Host` header for session subdomains, and forwards the client protocol/IP correctly.
 
-### systemd example
+## Connect multiple AI model servers
 
-`/etc/systemd/system/llm-router.service`:
+Repeat this section on every computer that will contribute AI capacity.
 
-```ini
-[Unit]
-Description=LLM Router API server
-After=network.target
+### 1. Install and verify Ollama
 
-[Service]
-Type=simple
-WorkingDirectory=/opt/llm-router/artifacts/api-server
-EnvironmentFile=/etc/llm-router.env
-ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
-Restart=on-failure
-RestartSec=5
-User=llm-router
+Install Ollama using the instructions for that machine, pull at least one model, and verify inference works locally before involving the router:
 
-[Install]
-WantedBy=multi-user.target
+```bash
+ollama pull llama3.1
+ollama run llama3.1 "Say hello in one sentence."
 ```
 
-## Host owner setup
+Use any Ollama model suitable for the machine. Model download size, memory use, and speed depend on the host hardware.
 
-The recommended host architecture is:
+### 2. Run Open WebUI with trusted headers
 
-1. Open WebUI listens only on loopback.
-2. The host agent listens locally and is the only service exposed through the tunnel.
-3. The tunnel points at the host agent, not directly at Open WebUI.
-4. The router authenticates to the host agent using the per-machine token.
-5. The host agent strips that token and forwards only router-supplied trusted user identity headers to Open WebUI.
-
-### 1. Run Open WebUI with trusted headers
+Example for Open WebUI in Docker with Ollama running on the same host:
 
 ```bash
 docker run -d \
   -p 127.0.0.1:3000:8080 \
+  --add-host=host.docker.internal:host-gateway \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
   -e WEBUI_AUTH_TRUSTED_EMAIL_HEADER=X-User-Email \
   -e WEBUI_AUTH_TRUSTED_NAME_HEADER=X-User-Name \
   -v open-webui:/app/backend/data \
@@ -223,16 +320,50 @@ docker run -d \
   ghcr.io/open-webui/open-webui:main
 ```
 
-Keep Open WebUI authentication enabled. Do not expose port 3000 publicly.
+Important safety rules:
 
-### 2. Copy and run the host agent
+- Keep Open WebUI listening on `127.0.0.1` or otherwise inaccessible from the network.
+- Do not expose Ollama directly to the network.
+- Do not disable Open WebUI authentication.
+- Only the host agent should be able to reach Open WebUI.
 
-The agent is a single dependency-free Node script: `artifacts/host-agent/host-agent.mjs`. Copy it to the host, then run:
+### 3. Copy the host agent to the AI machine
+
+Copy this one file from the repository:
+
+```text
+artifacts/host-agent/host-agent.mjs
+```
+
+It has no npm dependencies; it only requires Node.js 20+.
+
+### 4. Expose only the host agent
+
+The router must be able to reach the host agent at an HTTPS URL. You can do that with a direct public hostname/certificate or with a tunnel/reverse proxy. The public URL must forward to the host agent port, normally `3100`, and must support WebSockets.
+
+For direct TLS:
+
+```bash
+export PUBLIC_URL='https://host-agent-1.example.net'
+export TLS_CERT_FILE=/path/to/host-agent-fullchain.pem
+export TLS_KEY_FILE=/path/to/host-agent-privkey.pem
+```
+
+If you use an internal/private certificate authority, install or reference that CA on the router:
+
+```bash
+# Router environment
+PROXY_TLS_CA_FILE=/path/to/internal-ca.pem
+```
+
+For a tunnel or reverse proxy, point the public HTTPS hostname at the agent's local `3100` port. Do not point it at Open WebUI port `3000`.
+
+### 5. Start and register the host agent
 
 ```bash
 export ROUTER_URL='https://router.example.com'
-export REGISTRATION_TOKEN='long-random-string-from-operator'
-export PUBLIC_URL='https://host-agent.example.net'
+export REGISTRATION_TOKEN='same-machine-reg-token-configured-on-router'
+export PUBLIC_URL='https://host-agent-1.example.net'
 export OPEN_WEBUI_URL='http://127.0.0.1:3000'
 export MACHINE_NAME='RTX-4090-Living-Room'
 export MAX_SLOTS=1
@@ -240,64 +371,52 @@ export LISTEN_PORT=3100
 node host-agent.mjs
 ```
 
-For direct TLS on the host agent, use an HTTPS `PUBLIC_URL` and provide a certificate/key pair:
-
-```bash
-export PUBLIC_URL='https://host-agent.example.net'
-export TLS_CERT_FILE=/path/to/host-agent-fullchain.pem
-export TLS_KEY_FILE=/path/to/host-agent-privkey.pem
-node host-agent.mjs
-```
-
-If the router or host-agent certificates use an internal CA, install that CA in the system trust store or start Node with `NODE_EXTRA_CA_CERTS=/path/to/internal-ca.pem`. Configure `PROXY_TLS_CA_FILE` on the router so it trusts host-agent certificates without disabling verification.
-
-`PUBLIC_URL` must be the public tunnel URL that forwards to the agent's port (`3100`), not the Open WebUI port. The agent stores its machine ID, token, and registered public URL in `.llm-host-agent-state.json` in its working directory unless `STATE_FILE` is set; if `PUBLIC_URL` changes, it re-registers so the router does not keep routing sessions to the old endpoint.
+Use a distinct `MACHINE_NAME` for every host. `MAX_SLOTS` controls how many simultaneous users that machine can serve. Start with `1` unless you know the machine can handle more concurrent model sessions.
 
 The agent:
 
-- registers the machine once and reuses the registration across restarts
-- heartbeats every 10 seconds
+- registers itself with the router
+- stores its machine ID, token, and public URL in `.llm-host-agent-state.json`
+- sends a heartbeat every 10 seconds
 - reports real CPU and memory utilization
-- rejects requests without the per-machine router token
-- requires router-injected trusted user identity headers
-- proxies HTTP and WebSocket traffic to loopback Open WebUI
+- rejects direct requests that do not include the per-machine router token
+- proxies approved HTTP and WebSocket traffic to loopback Open WebUI
 
-To retire a machine, stop the agent and remove the machine in `/admin`; it otherwise remains visible as offline because registrations are persistent. Deleting the agent state file causes the next start to register as a new machine.
+If `PUBLIC_URL` changes, the agent re-registers so the router does not continue sending users to an old endpoint. To run multiple independent agents on one computer, give each a distinct `STATE_FILE`, `LISTEN_PORT`, `PUBLIC_URL`, and `MACHINE_NAME`.
 
-### Browser registration fallback
+### 6. Verify the pool
 
-`/host` still supports manual registration. It now accepts the registration token when `MACHINE_REG_TOKEN` is enabled. This mode is only for development or trusted private networks because:
+Open:
 
-- closing the browser tab stops heartbeats
-- browsers cannot report host CPU/memory
-- it cannot enforce the host-agent machine-token boundary
-- non-loopback HTTP machine URLs require `ALLOW_INSECURE_MACHINE_HTTP=true` because machine tokens otherwise cross the network in plaintext
-- loopback HTTP is recognized only for literal `127.0.0.0/8` or `::1` addresses; use `127.0.0.1` rather than a `localhost` hostname for local manual registration
+```text
+https://router.example.com/admin
+```
 
-## End-user behavior
+Log in with `ADMIN_PASSWORD`. The new machine should appear online with CPU/memory metrics and available slots. Repeat the host setup for every additional AI server. The router will schedule users across all online machines using available capacity and current load.
 
-1. Open the router URL.
-2. Click **Join Queue**.
-3. When assigned, use Open WebUI normally.
-4. A session ends when the user clicks **Done**, reaches the ask limit, is idle too long, remains disconnected past the reconnection grace period, is kicked, or the machine goes offline.
-5. Click **Done & Requeue** to release the current slot and enter the queue again.
+## Connect multiple clients/users
 
-Ask counting is endpoint-based: POSTs to Open WebUI completion endpoints such as `/api/chat/completions`, `/api/v1/messages`, and Ollama/OpenAI-compatible completion routes each consume one ask.
+Users do not install anything. Give them the main router URL:
 
-## Persistence model
+```text
+https://router.example.com
+```
 
-The router intentionally uses a small atomic JSON file rather than Postgres:
+Each user then:
 
-- persisted: machine registrations, machine tokens, runtime settings
-- not persisted: waiting queue, active sessions, live capacity
+1. Opens the URL in a browser.
+2. Clicks **Join Queue**.
+3. Waits for an available machine slot.
+4. Uses the embedded Open WebUI session.
+5. Clicks **Done** when finished, or **Done & Requeue** to release the slot and join again.
 
-After restart, registered machines come back offline and become online again when their host agents heartbeat. Queue users and active users must join again. This is the resource-effective fit for the router because runtime scheduling state is transient and there is no relational data model.
+A session ends when the user finishes, reaches the ask limit, is idle too long, remains disconnected beyond the reconnect grace period, is kicked by an admin, or the machine goes offline.
 
-The unused Postgres/Drizzle scaffold was removed rather than replaced with a database service.
+The application currently does not have named end-user accounts. Browser storage is used to distinguish queue clients. Anyone who can reach the router URL can join the queue, so expose it only to the intended network or put additional access control in front of it if needed.
 
 ## Admin console
 
-`/admin` requires `ADMIN_PASSWORD`. Successful login creates a random bearer token that expires after 24 hours or when the API restarts; repeated failed logins are rate-limited. Operators can:
+Open `/admin` on the router URL. Operators can:
 
 - inspect queue depth, active sessions, machine health, CPU/memory, and slot use
 - change asks per session and idle timeout without restarting
@@ -306,32 +425,57 @@ The unused Postgres/Drizzle scaffold was removed rather than replaced with a dat
 - end sessions and requeue their users
 - remove machines from the pool
 
-Settings changes apply immediately, including to active sessions' subsequent asks.
+Successful login creates a random bearer token that expires after 24 hours or when the API restarts. Repeated failed logins are rate-limited.
 
 ## Local development
+
+Use this mode to develop or test the router on one machine:
 
 ```bash
 pnpm install
 pnpm --filter @workspace/api-spec run codegen
 
-# Terminal 1
+# Terminal 1: API
 PORT=8080 \
 ADMIN_PASSWORD=dev \
 SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.lvh.me:8080' \
 ROUTER_PUBLIC_ORIGIN='http://localhost:5173' \
 pnpm --filter @workspace/api-server run dev
 
-# Terminal 2
+# Terminal 2: frontend
 PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
 ```
 
-Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so session URLs such as `http://<session-id>.lvh.me:8080` reach the API server directly with the required wildcard host.
+Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so development session URLs such as `http://<session-id>.lvh.me:8080` work without editing your hosts file.
+
+Manual registration through `/host` is a development/trusted-network fallback. Production hosts should use the host agent.
+
+## Persistence model
+
+The router intentionally uses a small atomic JSON file rather than a database server:
+
+- persisted: machine registrations, machine tokens, runtime settings
+- not persisted: waiting queue, active sessions, live capacity
+
+After restart, registered machines return offline and become online when their agents heartbeat. Users who were waiting or active must join again. This keeps deployment simple and avoids storing chat/session state in the router.
+
+## Troubleshooting
+
+| Problem | Things to check |
+|---|---|
+| Host appears offline | Is the agent running? Can it reach `ROUTER_URL`? Is `REGISTRATION_TOKEN` correct? Check agent logs and router logs. |
+| User is assigned but the embedded chat does not load | Verify wildcard DNS, wildcard TLS certificate, `SESSION_PROXY_URL_TEMPLATE`, and exact `ROUTER_PUBLIC_ORIGIN`. |
+| Browser console shows CORS errors | `ROUTER_PUBLIC_ORIGIN` must exactly match the URL users open, including scheme and port. |
+| Directly opening the host agent returns 403 | This is expected. Only the router may connect using the per-machine token. |
+| Admin login returns 429 | Too many failed attempts from that client IP. Wait for the rate-limit window or restart the API in a controlled environment. |
+| Machine remains visible after retirement | Machine registrations are persistent. Remove it in `/admin` or deregister it with its machine token. |
+| Sessions disappear after router restart | Expected. Queue entries and active sessions are ephemeral; only registrations/settings persist. |
 
 ## Project layout
 
-```
+```text
 artifacts/
-  api-server/        Express API, scheduler, WebSocket, reverse proxy
+  api-server/        Express API, scheduler, WebSocket server, reverse proxy
   host-agent/        Dependency-free machine agent and secure upstream proxy
   llm-router/        React frontend (queue, host, admin pages)
 lib/
@@ -346,3 +490,8 @@ lib/
 - Frontend: React, Vite, Tailwind, shadcn/ui, React Query
 - API contract: OpenAPI 3 + Orval-generated hooks and Zod schemas
 - State: in-memory runtime state plus atomic JSON persistence
+- Model serving: Open WebUI and Ollama on contributor machines
+
+## License
+
+This project is licensed under the [MIT License](LICENSE). You may use, copy, modify, improve, publish, distribute, sublicense, and sell copies of the software, subject to the license conditions. Contributions and derivative improvements are welcome.
