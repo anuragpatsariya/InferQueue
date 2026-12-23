@@ -1,6 +1,6 @@
-# LLM Router
+# InferQueue
 
-LLM Router is a queueing reverse proxy for sharing a pool of privately hosted AI chat machines. It lets several people use a limited number of Open WebUI/Ollama machines fairly: users join one queue, receive a temporary isolated session when capacity is available, and rejoin the queue after their session ends.
+InferQueue is a queueing reverse proxy for sharing a pool of privately hosted AI chat machines. It lets several people use a limited number of Open WebUI/Ollama machines fairly: users join one queue, receive a temporary isolated session when capacity is available, and rejoin the queue after their session ends.
 
 End users only need a browser URL. They do **not** install Ollama, Open WebUI, Node.js, or any other software.
 
@@ -28,7 +28,7 @@ End users only need a browser URL. They do **not** install Ollama, Open WebUI, N
 ## How the pieces connect
 
 ```
-Many users' browsers ─► https://router.example.com ─► central LLM Router
+Many users' browsers ─► https://router.example.com ─► central InferQueue
                                                         │
                                                         │ assigns sessions
                                                         ▼
@@ -116,8 +116,8 @@ pnpm --version
 On the machine that will run the central router:
 
 ```bash
-git clone https://github.com/anuragpatsariya/llm-orchestrator.git
-cd llm-orchestrator
+git clone https://github.com/anuragpatsariya/InferQueue.git
+cd InferQueue
 ```
 
 On Windows, run these commands in PowerShell. On macOS, run them in Terminal. The repository's install, codegen, and build scripts use Node.js helpers rather than Unix-only shell commands, so they work across all three operating systems.
@@ -213,14 +213,14 @@ Do not set `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients
 Node.js can load the environment file directly. On Linux or macOS:
 
 ```bash
-cd /path/to/llm-orchestrator/artifacts/api-server
+cd /path/to/InferQueue/artifacts/api-server
 node --env-file=/etc/llm-router.env --enable-source-maps dist/index.mjs
 ```
 
 On Windows PowerShell:
 
 ```powershell
-cd C:\path\to\llm-orchestrator\artifacts\api-server
+cd C:\path\to\InferQueue\artifacts\api-server
 node --env-file="C:\llm-router\llm-router.env" --enable-source-maps .\dist\index.mjs
 ```
 
@@ -230,7 +230,7 @@ For a Linux service, create `/etc/systemd/system/llm-router.service`:
 
 ```ini
 [Unit]
-Description=LLM Router API server
+Description=InferQueue API server
 After=network.target
 
 [Service]
@@ -394,13 +394,13 @@ artifacts/host-agent/host-agent.mjs
 Download it directly on Linux or macOS:
 
 ```bash
-curl -L -o host-agent.mjs https://raw.githubusercontent.com/anuragpatsariya/llm-orchestrator/main/artifacts/host-agent/host-agent.mjs
+curl -L -o host-agent.mjs https://raw.githubusercontent.com/anuragpatsariya/InferQueue/main/artifacts/host-agent/host-agent.mjs
 ```
 
 Download it directly on Windows PowerShell:
 
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anuragpatsariya/llm-orchestrator/main/artifacts/host-agent/host-agent.mjs" -OutFile "host-agent.mjs"
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anuragpatsariya/InferQueue/main/artifacts/host-agent/host-agent.mjs" -OutFile "host-agent.mjs"
 ```
 
 It has no npm dependencies; it only requires Node.js. Git and pnpm are not needed on a host machine if you download just this file.
