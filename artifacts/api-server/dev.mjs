@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 const env = { ...process.env, NODE_ENV: "development" };
 const isWindows = process.platform === "win32";
 const runPnpm = (args) =>
-  spawnSync(isWindows ? "pnpm.cmd" : "pnpm", args, {
+  spawnSync("pnpm", args, {
     env,
     shell: isWindows,
     stdio: "inherit",
