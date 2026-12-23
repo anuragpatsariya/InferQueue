@@ -49,11 +49,14 @@ Open WebUI [cannot run correctly under a subpath](https://docs.openwebui.com/faq
 
 ## System requirements
 
+Windows, macOS, and Linux are supported for development, router operation, and AI hosts. The production reverse-proxy/service examples in this guide use Linux because that is the most common server deployment, but the Node.js application itself is cross-platform.
+
 ### Router machine
 
-- Linux, macOS, or another system supported by Node.js
-- Node.js 20 or newer
+- Windows, macOS, or Linux supported by Node.js
+- Node.js 22 LTS or newer recommended; minimum Node.js 20.11
 - pnpm 9 or newer
+- Git
 - A public or private hostname for the main UI, such as `router.example.com`
 - A wildcard hostname for sessions, such as `*.sessions.example.com`
 - TLS certificates for both names in production
@@ -64,20 +67,51 @@ The router is lightweight; model memory and compute requirements belong to the A
 
 ### Each AI host machine
 
+- Windows, macOS, or Linux
 - A computer capable of running the models you want to share
 - Ollama installed and working
 - Open WebUI installed or run through Docker
-- Docker if using the documented Open WebUI container example
-- Node.js 20 or newer for the host agent
+- Docker Desktop on Windows/macOS, or Docker Engine on Linux, if using the documented Open WebUI container example
+- Node.js 22 LTS or newer recommended; minimum Node.js 20.11, for the host agent
 - Network connectivity from the router to the host agent's public URL
 - Enough free memory/VRAM for the models and the number of slots you advertise
 
+Windows computers with NVIDIA/AMD GPUs and Apple Silicon Macs can contribute capacity through Ollama. Ollama handles the operating-system-specific model acceleration; the host agent itself only requires Node.js.
+
 ### Clients
 
-- A modern browser with JavaScript enabled
+- Windows, macOS, Linux, Android, iOS, or any device with a modern browser
+- JavaScript enabled
 - No installation, GPU, account creation, or local model setup
 
 ## Download and install the application
+
+### 1. Install prerequisites
+
+On Windows, open PowerShell and install Git and Node.js:
+
+```powershell
+winget install --id Git.Git --exact
+winget install --id OpenJS.NodeJS.LTS --exact
+```
+
+On macOS, install Git and Node.js with Homebrew:
+
+```bash
+brew install git node
+```
+
+On Linux, install Git and Node.js with your distribution's package manager or the official Node.js installer.
+
+Close and reopen the terminal after installing Node.js, then verify the tools and install pnpm. These commands are the same on Windows PowerShell, macOS Terminal, and Linux:
+
+```bash
+node --version
+npm install --global pnpm
+pnpm --version
+```
+
+### 2. Download the repository
 
 On the machine that will run the central router:
 
@@ -86,17 +120,13 @@ git clone https://github.com/anuragpatsariya/llm-orchestrator.git
 cd llm-orchestrator
 ```
 
-Install Node.js 20+ if it is not already installed, then install pnpm:
+On Windows, run these commands in PowerShell. On macOS, run them in Terminal. The repository's install, codegen, and build scripts use Node.js helpers rather than Unix-only shell commands, so they work across all three operating systems.
 
-```bash
-npm install --global pnpm
-```
-
-Install dependencies and build the application:
+### 3. Install dependencies and build
 
 ```bash
 pnpm install
-pnpm --filter @workspace/api-spec run codegen
+pnpm --filter "@workspace/api-spec" run codegen
 pnpm run build
 ```
 
@@ -105,6 +135,8 @@ Important build outputs:
 - `artifacts/api-server/dist/index.mjs` — API server, scheduler, WebSocket server, and reverse proxy
 - `artifacts/llm-router/dist/public/` — static browser frontend
 - `artifacts/host-agent/host-agent.mjs` — dependency-free agent copied to AI host machines
+
+Windows displays the same paths with backslashes, but no path conversion is required inside the application.
 
 ## Production router setup
 
@@ -121,18 +153,19 @@ The wildcard record is required because every active session receives a unique h
 
 ### 2. Choose secrets
 
-Generate strong values; do not reuse these examples:
+Generate strong values; do not reuse these examples. This works on Windows, macOS, and Linux after Node.js is installed:
 
 ```bash
-openssl rand -hex 32   # use for MACHINE_REG_TOKEN
-openssl rand -hex 32   # use for ADMIN_PASSWORD or choose a strong password manager value
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
+
+Run it once for `MACHINE_REG_TOKEN` and again if you want a random `ADMIN_PASSWORD`.
 
 Every AI host owner needs the same `MACHINE_REG_TOKEN` once, during host registration. The per-machine token shown after registration is different and must be saved by the host owner if using manual registration.
 
 ### 3. Configure the API server
 
-Create an environment file such as `/etc/llm-router.env`:
+Create an environment file in a private location. Examples are `/etc/llm-router.env` on Linux, `/Users/<you>/llm-router.env` on macOS, or `C:\llm-router\llm-router.env` on Windows. The same file format works on every operating system:
 
 ```bash
 PORT=8080
@@ -145,7 +178,7 @@ ROUTER_STATE_FILE='/var/lib/llm-router/state.json'
 TRUST_PROXY=1
 ```
 
-`ROUTER_PUBLIC_ORIGIN` must exactly match the browser origin users open, including `https://` and without a trailing slash.
+`ROUTER_PUBLIC_ORIGIN` must exactly match the browser origin users open, including `https://` and without a trailing slash. Adjust `ROUTER_STATE_FILE` and certificate paths for your operating system; for example, use `C:\llm-router\state.json` on Windows.
 
 When `NODE_ENV=production`, the server refuses to start if required security configuration is missing or if insecure HTTP machine registration/upstream certificate bypasses are enabled.
 
@@ -177,13 +210,21 @@ Do not set `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients
 
 ### 4. Start the API server
 
+Node.js can load the environment file directly. On Linux or macOS:
+
 ```bash
 cd /path/to/llm-orchestrator/artifacts/api-server
-set -a
-. /etc/llm-router.env
-set +a
-node --enable-source-maps dist/index.mjs
+node --env-file=/etc/llm-router.env --enable-source-maps dist/index.mjs
 ```
+
+On Windows PowerShell:
+
+```powershell
+cd C:\path\to\llm-orchestrator\artifacts\api-server
+node --env-file="C:\llm-router\llm-router.env" --enable-source-maps .\dist\index.mjs
+```
+
+Keep this process running. For a production server, configure the operating system to restart it after reboots or crashes. The Linux systemd example below is the recommended production arrangement. On macOS, use `launchd` or a Node.js process manager to run the same command. On Windows, use Task Scheduler or a service wrapper to run `node.exe` with the same arguments at startup.
 
 For a Linux service, create `/etc/systemd/system/llm-router.service`:
 
@@ -214,16 +255,25 @@ sudo systemctl enable --now llm-router
 
 ### 5. Publish the browser frontend
 
-Copy the static build output to the web server machine:
+Copy the contents of `artifacts/llm-router/dist/public/` into your web server's static document root. Linux example:
 
 ```bash
 sudo mkdir -p /var/www/llm-router
 sudo cp -r artifacts/llm-router/dist/public/* /var/www/llm-router/
 ```
 
+Windows PowerShell example:
+
+```powershell
+New-Item -ItemType Directory -Force C:\www\llm-router
+Copy-Item .\artifacts\llm-router\dist\public\* C:\www\llm-router -Recurse -Force
+```
+
+On macOS, copy the same files into the document root used by nginx, Caddy, Apache, or your chosen web server. The files are static and do not require Node.js in the web-server process.
+
 ### 6. Configure nginx
 
-The primary hostname serves the static frontend and `/api/*`. The wildcard session hostname forwards everything to the API while preserving the unique session hostname.
+The primary hostname serves the static frontend and `/api/*`. The wildcard session hostname forwards everything to the API while preserving the unique session hostname. The nginx directives are the same across operating systems; only the certificate and document-root paths differ. This Linux example uses Let's Encrypt paths and `/var/www/llm-router`.
 
 ```nginx
 map $http_upgrade $connection_upgrade {
@@ -295,7 +345,7 @@ Repeat this section on every computer that will contribute AI capacity.
 
 ### 1. Install and verify Ollama
 
-Install Ollama using the instructions for that machine, pull at least one model, and verify inference works locally before involving the router:
+Install Ollama using the [official download](https://ollama.com/download) for Windows, macOS, or Linux. On Windows, use the Ollama Windows app/installer. On macOS, use the Ollama Mac app/installer. After installation, pull at least one model and verify inference works locally before involving the router. These commands are the same in PowerShell, macOS Terminal, and Linux:
 
 ```bash
 ollama pull llama3.1
@@ -306,7 +356,13 @@ Use any Ollama model suitable for the machine. Model download size, memory use, 
 
 ### 2. Run Open WebUI with trusted headers
 
-Example for Open WebUI in Docker with Ollama running on the same host:
+On Windows and macOS, install Docker Desktop first. Docker Desktop already provides the `host.docker.internal` name, so run this one-line command in PowerShell or Terminal:
+
+```bash
+docker run -d -p 127.0.0.1:3000:8080 -e OLLAMA_BASE_URL=http://host.docker.internal:11434 -e WEBUI_AUTH_TRUSTED_EMAIL_HEADER=X-User-Email -e WEBUI_AUTH_TRUSTED_NAME_HEADER=X-User-Name -v open-webui:/app/backend/data --name open-webui --restart always ghcr.io/open-webui/open-webui:main
+```
+
+On Linux Docker, add the host-gateway mapping explicitly:
 
 ```bash
 docker run -d \
@@ -329,24 +385,44 @@ Important safety rules:
 
 ### 3. Copy the host agent to the AI machine
 
-Copy this one file from the repository:
+Copy or download this one file from the repository:
 
 ```text
 artifacts/host-agent/host-agent.mjs
 ```
 
-It has no npm dependencies; it only requires Node.js 20+.
+Download it directly on Linux or macOS:
+
+```bash
+curl -L -o host-agent.mjs https://raw.githubusercontent.com/anuragpatsariya/llm-orchestrator/main/artifacts/host-agent/host-agent.mjs
+```
+
+Download it directly on Windows PowerShell:
+
+```powershell
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anuragpatsariya/llm-orchestrator/main/artifacts/host-agent/host-agent.mjs" -OutFile "host-agent.mjs"
+```
+
+It has no npm dependencies; it only requires Node.js. Git and pnpm are not needed on a host machine if you download just this file.
 
 ### 4. Expose only the host agent
 
 The router must be able to reach the host agent at an HTTPS URL. You can do that with a direct public hostname/certificate or with a tunnel/reverse proxy. The public URL must forward to the host agent port, normally `3100`, and must support WebSockets.
 
-For direct TLS:
+For direct TLS on Linux or macOS:
 
 ```bash
 export PUBLIC_URL='https://host-agent-1.example.net'
 export TLS_CERT_FILE=/path/to/host-agent-fullchain.pem
 export TLS_KEY_FILE=/path/to/host-agent-privkey.pem
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:PUBLIC_URL='https://host-agent-1.example.net'
+$env:TLS_CERT_FILE='C:\certs\host-agent-fullchain.pem'
+$env:TLS_KEY_FILE='C:\certs\host-agent-privkey.pem'
 ```
 
 If you use an internal/private certificate authority, install or reference that CA on the router:
@@ -360,6 +436,8 @@ For a tunnel or reverse proxy, point the public HTTPS hostname at the agent's lo
 
 ### 5. Start and register the host agent
 
+On Linux or macOS:
+
 ```bash
 export ROUTER_URL='https://router.example.com'
 export REGISTRATION_TOKEN='same-machine-reg-token-configured-on-router'
@@ -370,6 +448,21 @@ export MAX_SLOTS=1
 export LISTEN_PORT=3100
 node host-agent.mjs
 ```
+
+On Windows PowerShell:
+
+```powershell
+$env:ROUTER_URL='https://router.example.com'
+$env:REGISTRATION_TOKEN='same-machine-reg-token-configured-on-router'
+$env:PUBLIC_URL='https://host-agent-1.example.net'
+$env:OPEN_WEBUI_URL='http://127.0.0.1:3000'
+$env:MACHINE_NAME='RTX-4090-Living-Room'
+$env:MAX_SLOTS='1'
+$env:LISTEN_PORT='3100'
+node .\host-agent.mjs
+```
+
+Keep this process running while the computer contributes capacity. If you expose port `3100` directly, allow only that port through the Windows/macOS/Linux firewall; do not expose Open WebUI port `3000` or Ollama port `11434`. A tunnel/reverse proxy may not require any inbound firewall opening.
 
 Use a distinct `MACHINE_NAME` for every host. `MAX_SLOTS` controls how many simultaneous users that machine can serve. Start with `1` unless you know the machine can handle more concurrent model sessions.
 
@@ -429,21 +522,45 @@ Successful login creates a random bearer token that expires after 24 hours or wh
 
 ## Local development
 
-Use this mode to develop or test the router on one machine:
+Use this mode to develop or test the router on one machine. First install dependencies and generate the API client on any supported OS:
 
 ```bash
 pnpm install
-pnpm --filter @workspace/api-spec run codegen
+pnpm --filter "@workspace/api-spec" run codegen
+```
 
-# Terminal 1: API
+On Linux or macOS, start the API in terminal 1:
+
+```bash
 PORT=8080 \
 ADMIN_PASSWORD=dev \
 SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.lvh.me:8080' \
 ROUTER_PUBLIC_ORIGIN='http://localhost:5173' \
-pnpm --filter @workspace/api-server run dev
+pnpm --filter "@workspace/api-server" run dev
+```
 
-# Terminal 2: frontend
-PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
+Then start the frontend in terminal 2:
+
+```bash
+PORT=5173 BASE_PATH=/ pnpm --filter "@workspace/llm-router" run dev
+```
+
+On Windows PowerShell, start the API in terminal 1:
+
+```powershell
+$env:PORT='8080'
+$env:ADMIN_PASSWORD='dev'
+$env:SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.lvh.me:8080'
+$env:ROUTER_PUBLIC_ORIGIN='http://localhost:5173'
+pnpm --filter "@workspace/api-server" run dev
+```
+
+Then start the frontend in terminal 2:
+
+```powershell
+$env:PORT='5173'
+$env:BASE_PATH='/'
+pnpm --filter "@workspace/llm-router" run dev
 ```
 
 Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so development session URLs such as `http://<session-id>.lvh.me:8080` work without editing your hosts file.
@@ -467,6 +584,8 @@ After restart, registered machines return offline and become online when their a
 | User is assigned but the embedded chat does not load | Verify wildcard DNS, wildcard TLS certificate, `SESSION_PROXY_URL_TEMPLATE`, and exact `ROUTER_PUBLIC_ORIGIN`. |
 | Browser console shows CORS errors | `ROUTER_PUBLIC_ORIGIN` must exactly match the URL users open, including scheme and port. |
 | Directly opening the host agent returns 403 | This is expected. Only the router may connect using the per-machine token. |
+| Windows/macOS host is unreachable | Check the desktop firewall, Docker Desktop status, Ollama app status, and whether port `3100` is reachable from the router. |
+| `node` or `pnpm` is not recognized after installation | Close and reopen the terminal so the installer PATH changes are loaded; then run `node --version` and `pnpm --version`. |
 | Admin login returns 429 | Too many failed attempts from that client IP. Wait for the rate-limit window or restart the API in a controlled environment. |
 | Machine remains visible after retirement | Machine registrations are persistent. Remove it in `/admin` or deregister it with its machine token. |
 | Sessions disappear after router restart | Expected. Queue entries and active sessions are ephemeral; only registrations/settings persist. |
@@ -482,6 +601,7 @@ lib/
   api-spec/          OpenAPI source + Orval config
   api-client-react/  Generated React Query hooks
   api-zod/           Generated Zod schemas
+scripts/             Cross-platform install/build helpers
 ```
 
 ## Tech stack
