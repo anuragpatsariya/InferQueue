@@ -67,16 +67,47 @@ The router is lightweight; model memory and compute requirements belong to the A
 
 ### Each AI host machine
 
-- Windows, macOS, or Linux
-- A computer capable of running the models you want to share
-- Ollama installed and working
+Absolute minimum for a small CPU-only host:
+
+- Windows 10 22H2 or newer, macOS Sonoma 14 or newer, or a modern 64-bit Linux distribution
+- 4 CPU cores
+- 8 GB RAM
+- 10 GB free disk space for Ollama, Open WebUI, and one small model
+- Enough network bandwidth for model downloads and browser chat traffic
+
+This minimum is suitable only for small 1B-3B models and light use. For a shared pool, 16 GB RAM, a fast SSD, and a supported GPU are strongly recommended.
+
+Also required:
+
+- Ollama installed and verified locally
 - Open WebUI installed or run through Docker
 - Docker Desktop on Windows/macOS, or Docker Engine on Linux, if using the documented Open WebUI container example
 - Node.js 22 LTS or newer recommended; minimum Node.js 20.11, for the host agent
 - Network connectivity from the router to the host agent's public URL
-- Enough free memory/VRAM for the models and the number of slots you advertise
+- Enough free memory/VRAM for the selected model and the number of slots you advertise
 
-Windows computers with NVIDIA/AMD GPUs and Apple Silicon Macs can contribute capacity through Ollama. Ollama handles the operating-system-specific model acceleration; the host agent itself only requires Node.js.
+#### AI host memory and GPU sizing
+
+A GPU is optional but strongly recommended. CPU-only inference works for small models but is much slower, especially with several simultaneous users.
+
+| Model size | Minimum available memory | Recommended host memory | Approximate model download |
+|---|---:|---:|---:|
+| 1B-3B | 4 GB RAM/VRAM | 8 GB RAM | 1-2 GB |
+| 7B-9B | 8 GB RAM/VRAM | 16 GB RAM | 4-6 GB |
+| 13B-14B | 16 GB RAM/VRAM | 32 GB RAM | 8-10 GB |
+| 33B-34B | 32 GB RAM/VRAM | 64 GB RAM | about 20 GB |
+| 70B | about 42 GB RAM/VRAM | 64+ GB RAM; full GPU use requires more VRAM than the model file | about 40 GB |
+
+These are practical planning values, not exact guarantees: quantization, context length, operating-system use, and concurrent requests change memory consumption. Leave extra room for Open WebUI, Docker, the operating system, and future model downloads. `MAX_SLOTS=1` is the safe initial setting because concurrent chat requests require additional memory and compute. Increase slots only after load-testing the exact model on that machine.
+
+GPU support depends on the operating system and driver:
+
+- **NVIDIA:** Ollama supports NVIDIA GPUs with compute capability 5.0 or newer. Current drivers are required; see Ollama's [hardware support matrix](https://docs.ollama.com/gpu).
+- **AMD:** supported Radeon cards can use ROCm or Vulkan depending on the operating system and driver; see the same hardware matrix.
+- **Apple Silicon:** M-series Macs use unified memory for GPU acceleration. Intel Macs are CPU-only and are not recommended for shared inference.
+- **No GPU:** use small quantized models and expect slower responses.
+
+Use `ollama ps` while a model is loaded to verify whether inference is using `GPU`, `CPU`, or a mixture. A model can be partially offloaded between system memory and VRAM, but full GPU residency is normally fastest.
 
 ### Clients
 
@@ -343,16 +374,47 @@ Any reverse proxy can be used if it supports HTTP long-lived streaming and WebSo
 
 Repeat this section on every computer that will contribute AI capacity.
 
-### 1. Install and verify Ollama
+### 1. Install Ollama and a model
 
-Install Ollama using the [official download](https://ollama.com/download) for Windows, macOS, or Linux. On Windows, use the Ollama Windows app/installer. On macOS, use the Ollama Mac app/installer. After installation, pull at least one model and verify inference works locally before involving the router. These commands are the same in PowerShell, macOS Terminal, and Linux:
+Install Ollama before installing Open WebUI:
+
+- **Windows:** install the Ollama Windows app from the [official download page](https://ollama.com/download). Windows 10 22H2 or newer is required. After installation, Ollama runs in the background and the `ollama` command is available in PowerShell.
+- **macOS:** install the Ollama Mac app from the [official download page](https://ollama.com/download). macOS Sonoma 14 or newer is required. Apple Silicon Macs can use GPU acceleration; Intel Macs run CPU-only.
+- **Linux:** use the [official Linux instructions](https://docs.ollama.com/linux), normally:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+Close and reopen the terminal if the `ollama` command is not found, then verify that Ollama and its local API are running. On Linux or macOS:
+
+```bash
+ollama --version
+curl http://127.0.0.1:11434/api/version
+```
+
+On Windows PowerShell:
+
+```powershell
+ollama --version
+Invoke-RestMethod http://127.0.0.1:11434/api/version
+```
+
+Pull a small model first so the initial verification is fast:
+
+```bash
+ollama pull llama3.2:3b
+ollama run llama3.2:3b "Say hello in one sentence."
+ollama ps
+```
+
+`ollama ps` shows whether the loaded model is using `GPU`, `CPU`, or a mixture. For production use, replace `llama3.2:3b` with a model appropriate for the machine using the sizing table above. Browse available models in the [Ollama model library](https://ollama.com/library), then pull the chosen model, for example:
 
 ```bash
 ollama pull llama3.1
-ollama run llama3.1 "Say hello in one sentence."
 ```
 
-Use any Ollama model suitable for the machine. Model download size, memory use, and speed depend on the host hardware.
+Models are stored locally on the host machine and can require tens of gigabytes of disk space. Do not expose Ollama port `11434` to the network; only local Open WebUI needs access to it.
 
 ### 2. Run Open WebUI with trusted headers
 
