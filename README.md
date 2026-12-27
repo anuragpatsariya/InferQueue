@@ -65,7 +65,7 @@ Do this on every new host, including the router PC if it will serve models. A ho
 
 **Existing installations** — keep your existing agent, credentials, Compose project and storage. The following recipe is for a new isolated host. If 3001, 3100 or 3102 is already occupied, identify the service before proceeding. Do not run this bootstrap against an existing personal WebUI. If you already configured a host with another launcher, keep its existing credentials and do not launch two agents for the same slot.
 
-1. Install and start Docker Desktop. On Windows choose Linux containers and the WSL 2 backend, completing any requested reboot. On Apple Silicon install the ARM64 versions and run Ollama directly on macOS. Install and open Ollama. If running headless, start ollama serve once in a separate terminal. Keep the default loopback binding.
+1. Install and start Docker Desktop or Docker Engine. On Windows choose Linux containers and the WSL 2 backend, completing any requested reboot. On Apple Silicon install the ARM64 versions and run Ollama directly on macOS. Install and open Ollama. If running headless, start ollama serve once in a separate terminal. Keep the default loopback binding while installing and testing models.
 2. Confirm both tools work. The example uses about 10 GB for model downloads plus space for Docker and working memory. For a lighter installation skip DeepSeek and pass only llama3.1:8b to the configure command. Reuse models already listed by Ollama.
 
 ```sh
@@ -79,7 +79,17 @@ ollama run llama3.1:8b "What is 19 plus 24?"
 ollama ps
 ```
 
-3. Start the dedicated container. It binds to 127.0.0.1 port 3001, talks to native Ollama through host.docker.internal and stores its data in inferqueue-host_webui. Wait until the container is healthy. Do not open the WebUI or connect guests before completing the next step.
+**Native Linux only:** Docker Engine containers cannot reach an Ollama server bound only to 127.0.0.1. After the model pulls above, find the Docker bridge gateway, stop the existing Ollama application or service, and restart it bound only to that private bridge address. Do not use 0.0.0.0.
+
+```sh
+docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'
+# Replace 172.17.0.1 with the printed gateway.
+OLLAMA_HOST=172.17.0.1:11434 ollama serve
+```
+
+Leave that terminal or service running. Other terminals can query it with OLLAMA_HOST=http://172.17.0.1:11434 . This bridge binding is reachable by local containers but is not a LAN listening address. Windows and macOS Docker Desktop users should keep the normal loopback Ollama service instead.
+
+3. Start the dedicated container. It binds to 127.0.0.1 port 3001, talks to native Ollama through host.docker.internal and stores its data in inferqueue-host_webui. The Compose file maps that name to the Docker host gateway on native Linux. Wait until the container is healthy. Do not open the WebUI or connect guests before completing the next step.
 
 ```sh
 docker compose -f setup/compose.yaml up -d --wait --wait-timeout 300
@@ -202,14 +212,14 @@ On macOS use SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.localhost:8080' node
 
 ## Common installation problems
 
-| Symptom                                        | Action                                                                                                                                                                                                                           |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| pnpm missing or esbuild blocked                | Reopen the terminal, verify Node 24 and pnpm 11.25.0, and run from the root containing pnpm-workspace.yaml. Keep the esbuild-only allowlist.                                                                                     |
-| Docker cannot reach Ollama                     | Start native Ollama, check ollama list and rerun the container tags check. If it fails, verify Docker Desktop networking. Do not publish port 11434.                                                                             |
-| Account activation pending                     | Confirm this is the dedicated WebUI with DEFAULT_USER_ROLE=user. Existing pending users require approval by the WebUI owner. The router admin password cannot approve them.                                                      |
-| Expected first administrator or missing models | Confirm the correct volume and restore its original owner file. Match exact model tags from ollama list. Existing restricted models require the WebUI administrator to grant user read access. Do not reset a personal database. |
-| SSH disconnected                               | Check the Mac address, sleep state and Remote Login. Reopen the tunnel, check the status endpoint, then restart the agent if necessary.                                                                                          |
-| Session blank on phone                         | Check DNS as described above. Check the frontend was rebuilt and the API is on 8080. The local admin page remains on localhost.                                                                                                  |
+| Symptom                                        | Action                                                                                                                                                                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pnpm missing or esbuild blocked                | Reopen the terminal, verify Node 24 and pnpm 11.25.0, and run from the root containing pnpm-workspace.yaml. Keep the esbuild-only allowlist.                                                                                        |
+| Docker cannot reach Ollama                     | Start native Ollama, check ollama list and rerun the container tags check. On native Linux use the Docker bridge gateway binding above; on Windows/macOS verify Docker Desktop networking. Do not bind or publish 11434 to the LAN. |
+| Account activation pending                     | Confirm this is the dedicated WebUI with DEFAULT_USER_ROLE=user. Existing pending users require approval by the WebUI owner. The router admin password cannot approve them.                                                         |
+| Expected first administrator or missing models | Confirm the correct volume and restore its original owner file. Match exact model tags from ollama list. Existing restricted models require the WebUI administrator to grant user read access. Do not reset a personal database.    |
+| SSH disconnected                               | Check the Mac address, sleep state and Remote Login. Reopen the tunnel, check the status endpoint, then restart the agent if necessary.                                                                                             |
+| Session blank on phone                         | Check DNS as described above. Check the frontend was rebuilt and the API is on 8080. The local admin page remains on localhost.                                                                                                     |
 
 ---
 

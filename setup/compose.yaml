@@ -3,6 +3,8 @@ services:
   webui:
     image: ghcr.io/open-webui/open-webui:v0.9.5
     container_name: inferqueue-webui
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3001:8080"
     environment:
