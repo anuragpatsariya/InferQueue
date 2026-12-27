@@ -82,8 +82,8 @@ The router is lightweight; model memory and compute requirements belong to the A
 On the machine that will run the central router:
 
 ```bash
-git clone https://github.com/anuragpatsariya/llm-orchestrator.git
-cd llm-orchestrator
+git clone https://github.com/anuragpatsariya/InferQueue.git
+cd InferQueue
 ```
 
 Install Node.js 20+ if it is not already installed, then install pnpm:
@@ -178,7 +178,7 @@ Do not set `TRUST_PROXY` in direct-TLS mode; the API ignores it there so clients
 ### 4. Start the API server
 
 ```bash
-cd /path/to/llm-orchestrator/artifacts/api-server
+cd /path/to/InferQueue/artifacts/api-server
 set -a
 . /etc/llm-router.env
 set +a
