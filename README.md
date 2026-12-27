@@ -154,6 +154,7 @@ When `NODE_ENV=production`, the server refuses to start if required security con
 | Variable | Required | Description |
 |---|---:|---|
 | `PORT` | yes | API/proxy listen port, usually `8080`. |
+| `LISTEN_HOST` | no | Optional bind address. Development defaults to `127.0.0.1`; production default remains all interfaces. |
 | `ADMIN_PASSWORD` | yes | Password for `/admin`. |
 | `MACHINE_REG_TOKEN` | production | Shared secret required when hosts register. |
 | `SESSION_PROXY_URL_TEMPLATE` | production | Session URL template containing `{sessionId}`, such as `https://{sessionId}.sessions.example.com`. |
@@ -447,6 +448,37 @@ PORT=5173 BASE_PATH=/ pnpm --filter @workspace/llm-router run dev
 ```
 
 Open `http://localhost:5173/`. Vite proxies `/api` to `127.0.0.1:8080`. `lvh.me` resolves subdomains to loopback, so development session URLs such as `http://<session-id>.lvh.me:8080` work without editing your hosts file.
+
+### Test with phones or other computers on a LAN
+
+The development API listens on loopback by default. To test the queue from another device without exposing the API directly, use the LAN development proxy. It serves the built frontend on your computer's LAN address, forwards API/WebSocket requests to loopback, and recognizes session-specific `sslip.io` wildcard hostnames.
+
+First build the frontend:
+
+```bash
+pnpm --filter @workspace/llm-router run build
+```
+
+Start the API with session URLs that use your LAN IP. Replace the example IP with the computer's actual LAN address:
+
+```bash
+LAN_IP=192.168.1.50
+PORT=8080 \
+ADMIN_PASSWORD=dev \
+SESSION_PROXY_URL_TEMPLATE="http://{sessionId}.${LAN_IP}.sslip.io:5173" \
+ROUTER_PUBLIC_ORIGIN="http://${LAN_IP}:5173" \
+pnpm --filter @workspace/api-server run dev
+```
+
+In another terminal, start the LAN proxy. It normally auto-detects the LAN IP; set `LAN_IP` explicitly if auto-detection chooses the wrong interface:
+
+```bash
+LAN_IP=192.168.1.50 pnpm run wifi
+```
+
+Then open `http://192.168.1.50:5173/` from a phone or another computer on the same trusted network. The `sslip.io` service resolves session hostnames such as `<session-id>.192.168.1.50.sslip.io` back to the computer running the proxy, so Open WebUI's root-relative URLs work without wildcard DNS configuration.
+
+Use this only on a trusted LAN. It is a development helper, not a production security boundary. Because it serves the built frontend, rebuild the frontend after UI changes; use the normal Vite workflow when actively editing the UI.
 
 Manual registration through `/host` is a development/trusted-network fallback. Production hosts should use the host agent.
 

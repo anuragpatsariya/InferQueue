@@ -153,11 +153,22 @@ function createServer(): http.Server | https.Server {
 }
 
 const server = createServer();
-
-server.listen(port, () => {
-  logger.info({ port, tls: server instanceof https.Server }, "Server listening");
+const listenHost =
+  process.env["LISTEN_HOST"] ??
+  (process.env.NODE_ENV === "development" ? "127.0.0.1" : undefined);
+const onListening = () => {
+  logger.info(
+    { port, host: listenHost, tls: server instanceof https.Server },
+    "Server listening",
+  );
   startHeartbeatTimer();
-});
+};
+
+if (listenHost) {
+  server.listen(port, listenHost, onListening);
+} else {
+  server.listen(port, onListening);
+}
 
 server.on("upgrade", (req, socket, head) => {
   try {
