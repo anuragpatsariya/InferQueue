@@ -1,0 +1,5 @@
+import { writeFileSync } from "node:fs";
+writeFileSync(
+  new URL("../lib/api-zod/src/index.ts", import.meta.url),
+  'export * from "./generated/api";\n',
+);

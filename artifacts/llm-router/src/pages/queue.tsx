@@ -5,6 +5,18 @@ import { useJoinQueue, useLeaveQueue, useReleaseSession } from "@workspace/api-c
 import { Loader2, Zap, MessageSquare, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
+// Only rewrite local development sessions when using the Wi-Fi gateway.
+function sessionUrl(raw: string) {
+  const url = new URL(raw, window.location.origin);
+  const ip = window.location.hostname;
+  if (window.location.port === "5173" && /^\d+\.\d+\.\d+\.\d+$/.test(ip)
+      && url.port === "8080" && /^[a-f0-9-]{36}\.lvh\.me$/.test(url.hostname)) {
+    url.hostname = url.hostname.split(".")[0] + "." + ip + ".sslip.io";
+    url.port = "5173";
+  }
+  return url.href;
+}
+
 interface WsEvent {
   type: string;
   position?: number;
@@ -247,7 +259,7 @@ export default function Queue() {
           </div>
         </header>
         <iframe
-          src={proxyUrl}
+          src={sessionUrl(proxyUrl)}
           className="flex-1 w-full border-0"
           title="Open WebUI"
         />
