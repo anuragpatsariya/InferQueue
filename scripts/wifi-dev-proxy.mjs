@@ -130,7 +130,13 @@ function serveStatic(req, res) {
     !filePath.startsWith(`${staticRoot}${path.sep}`)
   )
     return false;
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    stat = null;
+  }
+  if (!stat || stat.isDirectory()) {
     if (path.extname(pathname) !== "") return false;
     filePath = path.join(staticRoot, "index.html");
   }
