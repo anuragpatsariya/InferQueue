@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -149,9 +150,7 @@ function serveStatic(req, res) {
     res.end();
     return true;
   }
-  fs.createReadStream(filePath)
-    .on("error", () => res.destroy())
-    .pipe(res);
+  pipeline(fs.createReadStream(filePath), res, () => {});
   return true;
 }
 
