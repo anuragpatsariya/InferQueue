@@ -77,9 +77,7 @@ function hostWithoutExpectedPort(host) {
     if (host.endsWith(portSuffix)) return host.slice(0, -portSuffix.length);
     return host.includes(":") ? null : host;
   }
-  return host.endsWith(portSuffix)
-    ? host.slice(0, -portSuffix.length)
-    : null;
+  return host.endsWith(portSuffix) ? host.slice(0, -portSuffix.length) : null;
 }
 
 function isSessionHostname(hostname) {
