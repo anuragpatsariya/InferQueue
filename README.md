@@ -2,7 +2,7 @@
 
 Share local Ollama machines through one browser queue. Each machine serves its own models and keeps its own WebUI data. One slot on each of two machines allows two concurrent users. A single request runs on one host.
 
-**Start here** for Windows or macOS. All commands run from the extracted repository root unless a step says otherwise. On Windows use PowerShell. On macOS use Terminal. Run each command separately and stop on errors.
+**Start here** for Windows, macOS, or Linux. All commands run from the extracted repository root unless a step says otherwise. On Windows use PowerShell. On macOS or Linux use Terminal. Run each command separately and stop on errors.
 
 | Goal                             | Steps                                                                                                                                 |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ The normal first install downloads software, packages, a container image and mod
 
 ## Build the router
 
-Installers if needed: [Node.js](https://nodejs.org/en/download), [Docker Desktop](https://www.docker.com/products/docker-desktop/) and [Ollama](https://ollama.com/download). Choose x64 for most Windows PCs or ARM64 for Apple Silicon.
+Installers if needed: [Node.js](https://nodejs.org/en/download), [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows/macOS or [Docker Engine](https://docs.docker.com/engine/install/) on Linux, and [Ollama](https://ollama.com/download). Choose x64 for most Windows PCs or ARM64 for Apple Silicon.
 
 1. Install Node.js 24 LTS for your OS and CPU using the installer. On Windows choose the option to add Node to PATH. Reopen the terminal. Install pnpm once with the commands below. If global npm installs require administrator rights, use an account with a writable npm prefix. On Windows substitute npm.cmd and pnpm.cmd if PowerShell blocks .ps1 scripts. Git Bash and a Unix shell are unnecessary.
 2. Extract the repository ZIP to a writable folder and open the folder containing package.json, or use the optional Git commands below. Use a short path on Windows.
@@ -37,7 +37,7 @@ pnpm run build
 node --test setup/configure.test.mjs setup/smoke.test.mjs
 ```
 
-Expect artifacts/api-server/dist/index.mjs and artifacts/llm-router/dist/public/index.html. The tests use temporary ports and a mock chat service. It needs no Docker, models or administrator credentials.
+Expect artifacts/api-server/dist/index.mjs and artifacts/llm-router/dist/public/index.html. The tests use temporary ports and a mock chat service. They need no Docker, models or administrator credentials.
 
 ## Start the router
 
@@ -61,7 +61,7 @@ Open [the queue](http://localhost:5173/) and [the admin console](http://localhos
 
 ## Prepare an AI host
 
-Do this on every new host, including the router PC if it will serve models. A host-only machine needs the project files, Node.js 24, Docker Desktop with Compose v2 and native Ollama. It does not need a build. Copy a clean source ZIP, never a running installation with credentials.
+Do this on every new host, including the router PC if it will serve models. A host-only machine needs the project files, Node.js 24, Docker with Compose v2 and native Ollama. It does not need a build. Copy a clean source ZIP, never a running installation with credentials.
 
 **Existing installations** — keep your existing agent, credentials, Compose project and storage. The following recipe is for a new isolated host. If 3001, 3100 or 3102 is already occupied, identify the service before proceeding. Do not run this bootstrap against an existing personal WebUI. If you already configured a host with another launcher, keep its existing credentials and do not launch two agents for the same slot.
 
@@ -173,7 +173,7 @@ After reboot start Ollama and Docker Desktop or Docker Engine. On native Linux a
 
 ## Offline installation
 
-No online tutorial is required. For disconnected use, prepare the following on a connected computer with the same OS, CPU architecture and versions as each target. Docker Desktop and Ollama must be installed, initialized and tested before disconnecting. Some OS prerequisites or first-run sign-ins require connectivity. Keep installers and model licenses with your private media.
+No online tutorial is required. For disconnected use, prepare the following on a connected computer with the same OS, CPU architecture and versions as each target. Docker and Ollama must be installed, initialized and tested before disconnecting. Some OS prerequisites or first-run sign-ins require connectivity. Keep installers and model licenses with your private media.
 
 1. Copy a clean source tree. Install Node 24 and pnpm 11.25.0 in advance. For a router, prepare a portable dependency store in a fresh checkout and test it before transfer.
 
@@ -563,7 +563,7 @@ If you use an internal/private certificate authority, install or reference that 
 PROXY_TLS_CA_FILE=/path/to/internal-ca.pem
 ```
 
-For a tunnel or reverse proxy, point the public HTTPS hostname at the agent's local `3100` port. Do not point it at Open WebUI port `3000`.
+For a tunnel or reverse proxy, point the public HTTPS hostname at the agent's local `3100` port. Do not point it at Open WebUI; the supplied dedicated host uses port `3001`.
 
 ### 5. Start and register the host agent
 
