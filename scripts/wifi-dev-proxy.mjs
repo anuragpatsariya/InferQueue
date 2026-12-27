@@ -34,10 +34,6 @@ function parsePort(name, fallback) {
   return value;
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function normalizeRemoteAddress(address) {
   return (address ?? "").replace(/^::ffff:/, "");
 }
@@ -69,11 +65,28 @@ if (!lanIp) {
 const listenPort = parsePort("LAN_PROXY_PORT", 5173);
 const apiPort = parsePort("API_PORT", 8080);
 const apiHost = process.env.API_HOST ?? "127.0.0.1";
-const publicHost = `${lanIp}:${listenPort}`;
+const publicHost = listenPort === 80 ? lanIp : `${lanIp}:${listenPort}`;
 const publicOrigin = `http://${publicHost}`;
-const sessionHostPattern = new RegExp(
-  `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.${escapeRegExp(lanIp)}\\.sslip\\.io:${listenPort}$`,
-);
+const sessionHostSuffix = `.${lanIp}.sslip.io`;
+const uuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function hostWithoutExpectedPort(host) {
+  const portSuffix = `:${listenPort}`;
+  if (listenPort === 80) {
+    if (host.endsWith(portSuffix)) return host.slice(0, -portSuffix.length);
+    return host.includes(":") ? null : host;
+  }
+  return host.endsWith(portSuffix)
+    ? host.slice(0, -portSuffix.length)
+    : null;
+}
+
+function isSessionHostname(hostname) {
+  if (!hostname.endsWith(sessionHostSuffix)) return false;
+  const sessionId = hostname.slice(0, -sessionHostSuffix.length);
+  return uuidPattern.test(sessionId);
+}
 
 if (!fs.existsSync(path.join(staticRoot, "index.html"))) {
   throw new Error(
@@ -86,8 +99,10 @@ function targetHostFor(req, upgrade) {
   const host = req.headers.host?.toLowerCase();
   if (!host || !req.url?.startsWith("/")) return null;
 
-  if (sessionHostPattern.test(host)) return host;
-  if (host !== publicHost) return null;
+  const hostname = hostWithoutExpectedPort(host);
+  if (!hostname) return null;
+  if (isSessionHostname(hostname)) return host;
+  if (hostname !== lanIp) return null;
   if (req.headers.origin && req.headers.origin !== publicOrigin) return null;
 
   const pathOnly = req.url.split("?", 1)[0];
