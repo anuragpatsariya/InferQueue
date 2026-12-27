@@ -12,6 +12,7 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 const basePath = process.env.BASE_PATH ?? "/";
+const isReplit = Boolean(process.env.REPL_ID);
 
 export default defineConfig({
   base: basePath,
@@ -19,7 +20,12 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
-      "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
+      "@assets": path.resolve(
+        import.meta.dirname,
+        "..",
+        "..",
+        "attached_assets",
+      ),
     },
     dedupe: ["react", "react-dom"],
   },
@@ -32,6 +38,7 @@ export default defineConfig({
     port,
     strictPort: true,
     host: "localhost",
+    ...(isReplit ? { allowedHosts: true } : {}),
 
     proxy: {
       "/api": {
