@@ -47,3 +47,17 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+.llm-*-state.json
+.env
+.env.*
+!.env.example
+setup/private/
+owner.txt
+*.pem
+*.key
+*.log
+/InferQueue-Mac/
+/InferQueue-Mac.zip
+/InferQueue-WiFi.png
+/InferQueue-source.zip
+/offline-store/

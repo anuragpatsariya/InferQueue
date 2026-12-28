@@ -4,7 +4,7 @@ info:
   title: Api
   version: 0.2.0
   description: |
-    LLM Router API — machine pool, queue, sessions, runtime settings, and proxy management.
+    InferQueue API — machine pool, queue, sessions, runtime settings, and proxy management.
 
     ## WebSocket Events
 
