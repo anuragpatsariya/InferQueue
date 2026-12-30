@@ -1,6 +1,6 @@
 # InferQueue troubleshooting
 
-Use this page when installation, startup, host registration, Wi-Fi access, or inference fails. Commands assume a terminal open at the repository root. Replace example IP addresses, user names, ports, and model tags with your own values.
+Use this page when installation, startup, host registration, Wi-Fi access, or inference fails. Commands assume a terminal open at the repository root. Replace example IP addresses, user names, ports, and model tags with your own values. For first-time setup, start with the [step-by-step installation guide](installation.md).
 
 ## First checks
 

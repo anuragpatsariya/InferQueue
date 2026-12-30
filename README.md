@@ -15,7 +15,7 @@ Share local Ollama machines through one browser queue. Each machine serves its o
 
 The normal first install downloads software, packages, a container image and model weights. The repository includes the instructions and setup scripts. It does not bundle those downloads. The local examples assume trusted computers and a trusted home network.
 
-If anything fails, use the [detailed troubleshooting guide](docs/index.md).
+For a complete Windows/macOS walkthrough with expected outputs, use the [step-by-step installation guide](docs/installation.md). If anything fails, use the [detailed troubleshooting guide](docs/index.md).
 
 ## Build the router
 
