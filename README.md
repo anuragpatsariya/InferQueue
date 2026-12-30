@@ -1,6 +1,8 @@
 # InferQueue
 
-Share local Ollama machines through one browser queue. Each machine serves its own models and keeps its own WebUI data. One slot on each of two machines allows two concurrent users. A single request runs on one host.
+Share local Ollama machines through one browser queue. Each machine serves its own models and keeps its own WebUI data. One slot on each machine normally allows one concurrent user per machine. A single request runs on one host.
+
+Validation so far used two physical host machines because only two were available for real testing. The design is not limited to two: each additional correctly registered host contributes capacity, so N one-slot machines can serve N concurrent users while additional users wait in the queue. Additional remote hosts need distinct reachable host-agent URLs or tunnel ports, and larger pools should be load-tested on the actual hardware.
 
 **Start here** for Windows, macOS, or Linux. All commands run from the extracted repository root unless a step says otherwise. On Windows use PowerShell. On macOS or Linux use Terminal. Run each command separately and stop on errors.
 
@@ -512,7 +514,7 @@ Any reverse proxy can be used if it supports HTTP long-lived streaming and WebSo
 
 ## Connect multiple AI model servers
 
-Repeat this section on every computer that will contribute AI capacity.
+There is no built-in two-machine limit. Repeat this section on every computer that will contribute AI capacity. The two-machine examples reflect the hardware available for validation, not an architectural maximum.
 
 ### 1. Install and verify Ollama
 
