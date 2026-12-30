@@ -88,12 +88,12 @@ test("local router, loopback agent, queue, proxy, release", async (t) => {
     }).then((r) => r.json());
   const session = await post("queue/join");
   assert.equal(session.alreadyAssigned, true);
-  const request = () =>
+  const request = (host = new URL(session.proxyUrl).host) =>
     new Promise((resolve, reject) =>
       http
         .get(
           base + "/",
-          { headers: { host: new URL(session.proxyUrl).host } },
+          { headers: { host } },
           (r) => {
             let data = "";
             r.on("data", (d) => (data += d)).on("end", () =>
@@ -106,6 +106,13 @@ test("local router, loopback agent, queue, proxy, release", async (t) => {
   const [status, email] = await request();
   assert.equal(status, 200);
   assert.match(email, /^user-.+@llm-router\.local$/);
+  const legacyHost = new URL(session.proxyUrl).host.replace(
+    ".localhost",
+    ".lvh.me",
+  );
+  const [legacyStatus, legacyEmail] = await request(legacyHost);
+  assert.equal(legacyStatus, 200);
+  assert.match(legacyEmail, /^user-.+@llm-router\.local$/);
   assert.equal(
     (await post("sessions/" + session.clientId + "/release")).requeued,
     false,
