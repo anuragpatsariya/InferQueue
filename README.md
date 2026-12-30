@@ -15,6 +15,8 @@ Share local Ollama machines through one browser queue. Each machine serves its o
 
 The normal first install downloads software, packages, a container image and model weights. The repository includes the instructions and setup scripts. It does not bundle those downloads. The local examples assume trusted computers and a trusted home network.
 
+If anything fails, use the [detailed troubleshooting guide](docs/index.md).
+
 ## Build the router
 
 Installers if needed: [Node.js](https://nodejs.org/en/download), [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows/macOS or [Docker Engine](https://docs.docker.com/engine/install/) on Linux, and [Ollama](https://ollama.com/download). Choose x64 for most Windows PCs or ARM64 for Apple Silicon.
@@ -202,6 +204,8 @@ docker compose -f setup/compose.yaml up -d --pull never --wait --wait-timeout 30
 5. For a disconnected single computer use a browser supporting wildcard localhost. The guided `setup/router.mjs` launcher already uses `http://{sessionId}.localhost:8080`, so local sessions do not need public DNS. For offline Wi-Fi, supply local wildcard DNS for `*.<router-ip>.sslip.io` to the router address because phones cannot use the router's `.localhost` names. The public sslip service requires connectivity without that override.
 
 ## Common installation problems
+
+The quick table below covers frequent failures. For exact diagnostic commands and recovery steps, use the [detailed troubleshooting guide](docs/index.md).
 
 | Symptom                                        | Action                                                                                                                                                                                                                            |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
