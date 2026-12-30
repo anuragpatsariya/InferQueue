@@ -21,5 +21,5 @@ process.env.NODE_ENV = "development";
 process.env.PORT ??= "8080";
 process.env.ROUTER_PUBLIC_ORIGIN ??= "http://localhost:5173";
 process.env.SESSION_PROXY_URL_TEMPLATE ??=
-  "http://{sessionId}.lvh.me:" + process.env.PORT;
+  "http://{sessionId}.localhost:" + process.env.PORT;
 await import("../artifacts/api-server/dist/index.mjs");

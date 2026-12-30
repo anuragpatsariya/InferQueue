@@ -57,7 +57,7 @@ On first use this generates setup/private/admin-password.txt unless ADMIN_PASSWO
 pnpm --filter "@workspace/llm-router" run dev
 ```
 
-Open [the queue](http://localhost:5173/) and [the admin console](http://localhost:5173/admin). Enter the password from the file. The queue will wait until at least one host is online. Local session names look like a random UUID followed by .lvh.me on port 8080. They must resolve to loopback. See offline instructions for an alternative.
+Open [the queue](http://localhost:5173/) and [the admin console](http://localhost:5173/admin). Enter the password from the file. The queue will wait until at least one host is online. Local session names look like a random UUID followed by .localhost on port 8080. Modern browsers resolve those names to loopback without public DNS.
 
 ## Prepare an AI host
 
@@ -199,14 +199,7 @@ docker image load -i webui.tar
 docker compose -f setup/compose.yaml up -d --pull never --wait --wait-timeout 300
 ```
 
-5. For a disconnected single computer use a browser supporting wildcard localhost. Set SESSION_PROXY_URL_TEMPLATE before starting the API. Use the following in PowerShell.
-
-```powershell
-$env:SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.localhost:8080'
-node setup/router.mjs
-```
-
-On macOS use SESSION_PROXY_URL_TEMPLATE='http://{sessionId}.localhost:8080' node setup/router.mjs . For offline Wi-Fi with the default template, supply local wildcard DNS for `*.lvh.me` to 127.0.0.1 and `*.<router-ip>.sslip.io` to the router address. The public DNS services require connectivity without these overrides. Do not combine the .localhost override with the Wi-Fi gateway.
+5. For a disconnected single computer use a browser supporting wildcard localhost. The guided `setup/router.mjs` launcher already uses `http://{sessionId}.localhost:8080`, so local sessions do not need public DNS. For offline Wi-Fi, supply local wildcard DNS for `*.<router-ip>.sslip.io` to the router address because phones cannot use the router's `.localhost` names. The public sslip service requires connectivity without that override.
 
 ## Common installation problems
 

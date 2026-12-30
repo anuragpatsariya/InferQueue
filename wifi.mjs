@@ -23,7 +23,7 @@ function target(req, upgrade = false) {
     suffix.join(".") === ip + ".sslip.io:5173" &&
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
   )
-    return id + ".lvh.me:8080";
+    return id + ".localhost:8080";
   if (host !== main || (req.headers.origin && req.headers.origin !== origin))
     return;
   const key = req.method + " " + req.url.split("?")[0];

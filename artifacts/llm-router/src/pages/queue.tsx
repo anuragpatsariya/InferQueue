@@ -10,7 +10,7 @@ function sessionUrl(raw: string) {
   const url = new URL(raw, window.location.origin);
   const ip = window.location.hostname;
   if (window.location.port === "5173" && /^\d+\.\d+\.\d+\.\d+$/.test(ip)
-      && url.port === "8080" && /^[a-f0-9-]{36}\.lvh\.me$/.test(url.hostname)) {
+      && url.port === "8080" && /^[a-f0-9-]{36}\.(?:lvh\.me|localhost)$/.test(url.hostname)) {
     url.hostname = url.hostname.split(".")[0] + "." + ip + ".sslip.io";
     url.port = "5173";
   }
