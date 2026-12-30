@@ -32,23 +32,29 @@ function normalizePath(url: string): string {
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
-function proxyHostSuffix(): string | null {
+function proxyHostSuffixes(): string[] {
   const template = process.env["SESSION_PROXY_URL_TEMPLATE"];
   if (
     !template ||
     (!template.includes("{sessionId}") && !template.includes("{clientId}"))
   ) {
-    return null;
+    return [];
   }
   try {
     const sample = new URL(
       template.replaceAll("{sessionId}", "client").replaceAll("{clientId}", "client"),
     );
     const prefix = `${sample.hostname.split(".", 1)[0]}.`;
-    if (!sample.hostname.startsWith(prefix)) return null;
-    return sample.hostname.slice("client".length);
+    if (!sample.hostname.startsWith(prefix)) return [];
+    const configured = sample.hostname.slice("client".length);
+    const suffixes = [configured];
+    if (process.env.NODE_ENV !== "production") {
+      for (const local of [".localhost", ".lvh.me"])
+        if (!suffixes.includes(local)) suffixes.push(local);
+    }
+    return suffixes;
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -57,10 +63,13 @@ export function isSessionProxyHost(hostHeader: string | undefined): boolean {
 }
 
 function proxyIdFromHost(hostHeader: string | undefined): string | null {
-  const suffix = proxyHostSuffix();
-  if (!hostHeader || !suffix) return null;
+  const suffixes = proxyHostSuffixes();
+  if (!hostHeader || suffixes.length === 0) return null;
   const hostname = hostHeader.split(":", 1)[0]?.toLowerCase();
-  if (!hostname.endsWith(suffix.toLowerCase())) return null;
+  const suffix = suffixes.find((candidate) =>
+    hostname.endsWith(candidate.toLowerCase()),
+  );
+  if (!suffix) return null;
   const proxyId = hostname.slice(0, -suffix.length);
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(proxyId)
