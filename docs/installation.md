@@ -414,17 +414,19 @@ Then open Terminal on the Mac and run:
 whoami
 ipconfig getifaddr en0
 nc -vz 127.0.0.1 22
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
 Expected results:
 
 ```text
-whoami                 -> your macOS username
-ipconfig getifaddr en0 -> an address such as 192.168.1.26
-nc                     -> Connection to 127.0.0.1 port 22 [tcp/ssh] succeeded!
+whoami                            -> your macOS username
+ipconfig getifaddr en0            -> an address such as 192.168.1.26
+nc                                -> Connection to 127.0.0.1 port 22 [tcp/ssh] succeeded!
+ssh-keygen                        -> the Mac's SHA256 SSH host fingerprint
 ```
 
-If `nc` says `Connection refused`, Remote Login is off or SSH is not running.
+If `nc` says `Connection refused`, Remote Login is off or SSH is not running. Save the displayed SSH host fingerprint for the first tunnel connection.
 
 ### Make sure Windows accepts local network traffic
 
@@ -444,7 +446,7 @@ On the Windows PC, open a new PowerShell window. Replace `macuser` with the outp
 ssh -N -o HostKeyAlgorithms=ssh-ed25519 -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -L 127.0.0.1:3102:127.0.0.1:3102 -R 127.0.0.1:18080:127.0.0.1:8080 macuser@192.168.1.26
 ```
 
-The first connection may ask you to verify the Mac fingerprint. Compare it with the Mac if possible, then type `yes`. Enter the Mac password when prompted.
+The first connection asks you to verify the Mac fingerprint. Compare the displayed `SHA256` fingerprint exactly with the fingerprint saved from the Mac. Type `yes` only if it matches exactly; otherwise answer `no`, stop, and do not enter the Mac password because another SSH server may be answering at that address. Enter the Mac password only after the verified host key is accepted.
 
 Expected result: the terminal appears blank and remains open. This is normal for `ssh -N`; it means the tunnel is running.
 
